@@ -2,12 +2,14 @@
 
 Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao thông tại Hà Nội. Dữ liệu được lấy từ các API TomTom và HERE, lưu trong MySQL, xử lý theo mô hình Star Schema và hiển thị bằng dashboard Streamlit. Có thể dùng Airflow để lên lịch chạy các luồng thu thập dữ liệu.
 
-> **Lưu ý bảo mật:** Các script hiện có thông tin xác thực/API key được ghi trực tiếp trong mã nguồn. Hãy thu hồi/đổi các API key đã từng commit lên GitHub, không đưa key mới vào README hoặc commit, và chuyển chúng sang biến môi trường trước khi chạy thật. Các ví dụ trong README không chứa giá trị bí mật.
+> **Lưu ý bảo mật:** Các script hiện có thông tin xác thực/API key được ghi trực tiếp trong mã nguồn. Hãy thu hồi/đổi các API key đã từng commit lên GitHub, không đưa key mới vào README hoặc commit, và chuyển chúng sang biến môi trường trước khi chạy thật.
 
 ## Mục lục
 
 - [Chức năng](#chức-năng)
+- [Công nghệ sử dụng](#công-nghệ-sử-dụng)
 - [Kiến trúc và cấu trúc dự án](#kiến-trúc-và-cấu-trúc-dự-án)
+- [Luồng hoạt động](#luồng-hoạt-động)
 - [Yêu cầu](#yêu-cầu)
 - [Cài đặt](#cài-đặt)
 - [Cấu hình cơ sở dữ liệu](#cấu-hình-cơ-sở-dữ-liệu)
@@ -17,6 +19,7 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 - [Cấu trúc dữ liệu](#cấu-trúc-dữ-liệu)
 - [Khắc phục sự cố](#khắc-phục-sự-cố)
 - [Hạn chế hiện tại](#hạn-chế-hiện-tại)
+- [Giấy phép](#giấy-phép)
 
 ## Chức năng
 
@@ -25,7 +28,24 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 - Thu thập sự cố giao thông trong vùng bounding box Hà Nội từ TomTom.
 - Chuyển dữ liệu sự cố vào các bảng chiều và bảng sự kiện theo mô hình Star Schema.
 - Hiển thị tốc độ mới nhất, lịch sử tốc độ/thời gian di chuyển và các sự cố trên dashboard.
-- Định nghĩa DAG Airflow chạy hai luồng TomTom và HERE theo lịch 10 phút.
+- Định nghĩa DAG Airflow chạy hai luồng TomTom Flow và HERE theo lịch 10 phút.
+
+## Công nghệ sử dụng
+
+| Công nghệ | Vai trò trong dự án |
+|---|---|
+| **Python** | Ngôn ngữ viết các script thu thập, biến đổi dữ liệu và dashboard. |
+| **TomTom Traffic APIs** | Cung cấp dữ liệu tốc độ/luồng giao thông và sự cố giao thông. |
+| **HERE Traffic API v7** | Cung cấp dữ liệu luồng giao thông tại các điểm được cấu hình. |
+| **Requests** | Gửi HTTP request đến các API giao thông. |
+| **MySQL 8.0** | Lưu trữ dữ liệu lưu lượng, sự cố và các bảng phục vụ phân tích. |
+| **mysql-connector-python** | Kết nối Python với MySQL để đọc và ghi dữ liệu. |
+| **Docker Compose** | Khởi chạy MySQL trong container và duy trì dữ liệu qua volume. |
+| **Apache Airflow** | Lên lịch và điều phối các tác vụ ingest TomTom Flow và HERE; Airflow không được khởi chạy bởi Compose hiện tại. |
+| **Pandas** | Đọc kết quả truy vấn MySQL thành DataFrame để hiển thị. |
+| **Streamlit** | Xây dựng giao diện dashboard tương tác. |
+| **Plotly Express** | Vẽ biểu đồ lịch sử tốc độ và thời gian di chuyển. |
+| **SQL / Star Schema** | Tổ chức dữ liệu sự cố với bảng fact và các bảng dimension thời gian, địa điểm. |
 
 ## Kiến trúc và cấu trúc dự án
 
@@ -35,12 +55,69 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 │   └── dags/
 │       └── tomtom_dag.py       # DAG lên lịch các script ingest
 ├── dashboard.py                # Dashboard Streamlit
-├── docker-compose.yml           # MySQL 8.0
+├── docker-compose.yml          # MySQL 8.0
 ├── ingest_flow.py              # Thu thập tốc độ từ TomTom Flow API
 ├── ingest_here.py              # Thu thập dữ liệu từ HERE Traffic API
-├── ingest_tomtom.py             # Thu thập sự cố từ TomTom Incident API
-└── transform_data.py            # Nạp dữ liệu sự cố vào Star Schema
+├── ingest_tomtom.py            # Thu thập sự cố từ TomTom Incident API
+└── transform_data.py           # Nạp dữ liệu sự cố vào Star Schema
 ```
+
+## Luồng hoạt động
+
+Sơ đồ dưới đây thể hiện luồng dữ liệu ở mức tổng quan. Airflow chạy định kỳ hai tác vụ TomTom Flow và HERE song song. Thu thập sự cố TomTom (`ingest_tomtom.py`) và biến đổi Star Schema (`transform_data.py`) hiện được chạy thủ công; chúng chưa được đưa vào DAG.
+
+```mermaid
+flowchart LR
+    subgraph Sources["Nguồn dữ liệu giao thông"]
+        TTFlow["TomTom Flow API"]
+        TTIncident["TomTom Incident API"]
+        HERE["HERE Traffic API"]
+    end
+
+    subgraph Orchestration["Lập lịch tùy chọn"]
+        AF["Apache Airflow<br/>DAG: mỗi 10 phút"]
+    end
+
+    subgraph Ingestion["Thu thập dữ liệu"]
+        FlowScript["ingest_flow.py"]
+        IncidentScript["ingest_tomtom.py<br/>(chạy thủ công)"]
+        HereScript["ingest_here.py"]
+    end
+
+    subgraph Storage["Lưu trữ MySQL 8.0"]
+        FlowTable[("fact_flow")]
+        RawIncident[("traffic_incidents")]
+        Dimensions[("dim_time<br/>dim_location")]
+        TrafficFact[("fact_traffic")]
+    end
+
+    Transform["transform_data.py<br/>(chạy thủ công)"]
+    Dashboard["dashboard.py<br/>Streamlit + Pandas + Plotly"]
+    User["Người dùng"]
+
+    TTFlow --> FlowScript
+    TTIncident --> IncidentScript
+    HERE --> HereScript
+    AF -. "lập lịch song song" .-> FlowScript
+    AF -. "lập lịch song song" .-> HereScript
+    FlowScript --> FlowTable
+    HereScript --> FlowTable
+    IncidentScript --> RawIncident
+    RawIncident --> Transform
+    Transform --> Dimensions
+    Transform --> TrafficFact
+    FlowTable --> Dashboard
+    Dimensions --> Dashboard
+    TrafficFact --> Dashboard
+    Dashboard --> User
+```
+
+**Tóm tắt các bước xử lý:**
+
+1. Các script gọi API TomTom/HERE và lấy dữ liệu giao thông theo tọa độ hoặc vùng đã cấu hình.
+2. Dữ liệu luồng giao thông được ghi vào `fact_flow`; dữ liệu sự cố ban đầu được ghi vào `traffic_incidents`.
+3. `transform_data.py` lấy dữ liệu sự cố thô, nạp chiều thời gian và địa điểm, rồi ghi các bản ghi phân tích vào `fact_traffic`.
+4. `dashboard.py` truy vấn MySQL, hiển thị chỉ số hiện tại, biểu đồ lịch sử và danh sách sự cố; giao diện tự làm mới khoảng mỗi 60 giây.
 
 ## Yêu cầu
 
