@@ -1,11 +1,7 @@
 import mysql.connector
 
-db_config = {
-    'host': 'localhost',
-    'user': 'root',
-    'password': 'root',
-    'database': 'traffic_db'
-}
+from config import DB_CONFIG as db_config
+
 
 def transform():
     try:
@@ -41,8 +37,10 @@ def transform():
         conn.commit()
         print("Đã làm sạch và nạp dữ liệu vào Star Schema thành công!")
 
-    except Exception as e:
-        print(f"Lỗi: {e}")
+    except Exception:
+        if 'conn' in locals():
+            conn.rollback()
+        raise
     finally:
         if 'cursor' in locals(): cursor.close()
         if 'conn' in locals(): conn.close()

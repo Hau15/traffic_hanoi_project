@@ -2,7 +2,9 @@ import requests
 import mysql.connector
 from datetime import datetime
 
-HERE_API_KEY = "L1B71EUAjYbUQi5KpbRb8DDz-P3Bn8Xb6V80DSGOQJY"
+from config import DB_CONFIG, redact, require
+
+HERE_API_KEY = require("HERE_API_KEY")
 
 HERE_HOTSPOTS = {
     "Vành Đai 3 trên cao (Mai Dịch)": "21.0366,105.7780",
@@ -13,28 +15,21 @@ HERE_HOTSPOTS = {
 }
 
 def get_db_connection():
-    return mysql.connector.connect(
-        host='localhost', 
-        user='root', 
-        password='root', 
-        database='traffic_db'
-    )
+    return mysql.connector.connect(**DB_CONFIG)
 
 def fetch_and_insert_here_data():
     conn = get_db_connection()
     cursor = conn.cursor()
     
     current_time = datetime.now()
-    time_id = int(current_time.strftime('%Y%m%d%H%M'))
-    
-    cursor.execute("INSERT IGNORE INTO dim_time (time_id, record_time) VALUES (%s, %s)", (time_id, current_time))
-    
+    failures = []
+
     for road_name, coords in HERE_HOTSPOTS.items():
         # HERE API v7 sử dụng endpoint data.traffic.hereapi.com và tham số in=circle
         url = f"https://data.traffic.hereapi.com/v7/flow?in=circle:{coords};r=500&locationReferencing=olr&apiKey={HERE_API_KEY}"
         
         try:
-            response = requests.get(url)
+            response = requests.get(url, timeout=15)
             if response.status_code == 200:
                 data = response.json()
                 if data.get('results'):
@@ -46,12 +41,6 @@ def fetch_and_insert_here_data():
                     
                     travel_time = int(1000 / (current_speed * 1000 / 3600)) if current_speed > 0 else 9999
                     
-                    location_id = abs(hash(road_name)) % (10**8)
-                    cursor.execute("""
-                                            INSERT IGNORE INTO dim_location (location_id, from_road, to_road) 
-                                            VALUES (%s, %s, %s)
-                                        """, (location_id, road_name, ""))
-                                   
                     cursor.execute("""
                                             INSERT INTO fact_flow (road_name, current_speed, free_flow_speed, travel_time, record_time, api_source)
                                             VALUES (%s, %s, %s, %s, %s, %s)
@@ -62,12 +51,21 @@ def fetch_and_insert_here_data():
                     print(f"[HERE] Không có xe chạy qua {road_name} lúc này.")
             else:
                 print(f"[HERE] Lỗi HTTP {response.status_code} tại {road_name}: {response.text}")
-        except Exception as e:
-            print(f"[HERE] Lỗi thực thi {road_name}: {e}")
-            
+                failures.append(road_name)
+        except requests.RequestException as e:
+            print(f"[HERE] Lỗi kết nối {road_name}: {redact(e)}")
+            failures.append(road_name)
+
     conn.commit()
     cursor.close()
     conn.close()
+
+    # Lỗi DB vẫn được ném ra ngoài như bình thường; lỗi API chỉ làm task fail
+    # khi toàn bộ các điểm đều thất bại (vd. key hết hạn, mất mạng).
+    if len(failures) == len(HERE_HOTSPOTS):
+        raise RuntimeError(f"[HERE] Tất cả {len(failures)} điểm đều lỗi API")
+    if failures:
+        print(f"[HERE] Cảnh báo: {len(failures)} điểm lỗi: {failures}")
     print("HOÀN TẤT LUỒNG DỮ LIỆU HERE API!")
 
 if __name__ == "__main__":

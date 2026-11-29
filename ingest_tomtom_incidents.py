@@ -2,21 +2,30 @@ import requests
 import mysql.connector
 from datetime import datetime
 
-# 1. Cấu hình kết nối MySQL (Đã map cổng 3306 ra ngoài Ubuntu)
-db_config = {
-    'host': 'localhost',
-    'user': 'root',
-    'password': 'root',
-    'database': 'traffic_db'
-}
+from config import DB_CONFIG as db_config, redact, require
+
 
 # 2. Cấu hình TomTom API
-# ĐIỀN API KEY CỦA BẠN VÀO DÒNG BÊN DƯỚI:
-API_KEY = '1bvDB1xz8RrsVXp4MyrPFPKnkkiQt6Q9'
+API_KEY = require('TOMTOM_API_KEY')
 
 # Tọa độ khung chữ nhật (Bounding Box) bao quanh khu vực trung tâm Hà Nội
 BBOX = '105.50,20.80,106.20,21.30'
-TOMTOM_URL = f'https://api.tomtom.com/traffic/services/5/incidentDetails?bbox={BBOX}&key={API_KEY}'
+TOMTOM_URL = 'https://api.tomtom.com/traffic/services/5/incidentDetails'
+# Mặc định API v5 chỉ trả về vài trường cơ bản, KHÔNG có tên đường (from/to),
+# nên phải liệt kê rõ các trường cần lấy.
+FIELDS = '{incidents{type,properties{id,iconCategory,magnitudeOfDelay,from,to,length,delay}}}'
+PARAMS = {'bbox': BBOX, 'key': API_KEY, 'fields': FIELDS}
+
+
+def fetch_incidents():
+    try:
+        response = requests.get(TOMTOM_URL, params=PARAMS, timeout=30)
+        response.raise_for_status()
+    except requests.RequestException as e:
+        # Thông báo lỗi gốc chứa URL kèm key: che key và bỏ traceback gốc
+        raise RuntimeError(f"Lỗi gọi API TomTom: {redact(e)}") from None
+    return response.json()
+
 
 def main():
     try:
@@ -41,23 +50,23 @@ def main():
 
         # Gọi API TomTom
         print("Đang gọi API TomTom lấy dữ liệu giao thông Hà Nội...")
-        response = requests.get(TOMTOM_URL)
-        data = response.json()
+        data = fetch_incidents()
 
         # Phân tích và lưu dữ liệu
         if 'incidents' in data:
             incidents = data['incidents']
             print(f"Tìm thấy {len(incidents)} điểm kẹt xe/sự cố. Đang lưu vào DB...")
             
+            # Một mốc thời gian cho cả lô, để dashboard lấy đủ sự cố của lần chạy mới nhất
+            now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
             for inc in incidents:
                 props = inc.get('properties', {})
                 incident_id = props.get('id', '')
                 magnitude = props.get('magnitudeOfDelay', 0)
                 from_road = props.get('from', '')
                 to_road = props.get('to', '')
-                length = props.get('length', 0)
-                delay = props.get('delay', 0)
-                now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+                length = round(props.get('length') or 0)
+                delay = props.get('delay') or 0  # API trả về null khi chưa ước tính được
 
                 # Lệnh Nạp dữ liệu
                 sql = """INSERT INTO traffic_incidents 
@@ -69,10 +78,8 @@ def main():
             conn.commit()
             print("Hoàn tất! Dữ liệu đã nằm gọn trong MySQL.")
         else:
-            print("Không tìm thấy dữ liệu sự cố hoặc phản hồi API bị lỗi:", data)
+            raise RuntimeError(f"Phản hồi API không có trường 'incidents': {str(data)[:300]}")
 
-    except Exception as e:
-        print(f"Có lỗi xảy ra: {e}")
     finally:
         if 'cursor' in locals():
             cursor.close()
