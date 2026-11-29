@@ -2,3 +2,8 @@ venv/
 __pycache__/
 .env
 airflow/logs/
+# Airflow: dữ liệu cục bộ và thông tin đăng nhập
+airflow/airflow.db
+airflow/airflow.cfg
+airflow/standalone_admin_password.txt
+airflow/webserver_config.py

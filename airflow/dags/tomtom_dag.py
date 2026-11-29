@@ -1,40 +1,46 @@
-from airflow import DAG
-from airflow.operators.bash import BashOperator
 from datetime import datetime, timedelta
 
+from airflow import DAG
+from airflow.operators.bash import BashOperator
+
+PROJECT_DIR = "/home/bui-duc-hau/traffic_hanoi_project"
+# Dùng Python trong venv vì Python hệ thống không có mysql-connector
+PYTHON = f"{PROJECT_DIR}/venv/bin/python"
+
 default_args = {
-    'owner': 'airflow',
-    'depends_on_past': False,
-    'start_date': datetime(2023, 1, 1),
-    'email_on_failure': False,
-    'email_on_retry': False,
-    'retries': 1,
-    'retry_delay': timedelta(minutes=5),
+    "owner": "airflow",
+    "depends_on_past": False,
+    "email_on_failure": False,
+    "email_on_retry": False,
+    "retries": 1,
+    "retry_delay": timedelta(minutes=5),
 }
 
-# Đường dẫn tuyệt đối trỏ tới 2 file kịch bản Python
-PATH_TO_TOMTOM = "/home/bui-duc-hau/traffic_hanoi_project/ingest_flow.py"
-PATH_TO_HERE = "/home/bui-duc-hau/traffic_hanoi_project/ingest_here.py"
+
+def run_script(task_id, script):
+    return BashOperator(
+        task_id=task_id,
+        bash_command=f"cd {PROJECT_DIR} && {PYTHON} {script}",
+        execution_timeout=timedelta(minutes=5),
+    )
+
 
 with DAG(
-    'hanoi_traffic_master_pipeline',
+    "hanoi_traffic_master_pipeline",
     default_args=default_args,
-    description='Multi-source Traffic Ingestion',
-    schedule_interval=timedelta(minutes=10),
+    description="Thu thập dữ liệu giao thông Hà Nội từ TomTom và HERE",
+    start_date=datetime(2023, 1, 1),
+    schedule=timedelta(minutes=10),
     catchup=False,
+    max_active_runs=1,
 ) as dag:
 
-    # Task 1: Chạy kịch bản TomTom
-    task_tomtom = BashOperator(
-        task_id='run_tomtom_api',
-        bash_command=f'python3 {PATH_TO_TOMTOM}'
-    )
+    # Luồng tốc độ (fact_flow): chạy song song, độc lập
+    tomtom_flow = run_script("ingest_tomtom_flow", "ingest_tomtom_flow.py")
+    here_flow = run_script("ingest_here_flow", "ingest_here.py")
 
-    # Task 2: Chạy kịch bản HERE API
-    task_here = BashOperator(
-        task_id='run_here_api',
-        bash_command=f'python3 {PATH_TO_HERE}'
-    )
+    # Luồng sự cố: lấy dữ liệu thô rồi nạp vào star schema (fact_traffic)
+    tomtom_incidents = run_script("ingest_tomtom_incidents", "ingest_tomtom_incidents.py")
+    transform = run_script("transform_incidents", "transform_data.py")
 
-    # Cấu hình cho 2 kịch bản chạy song song cùng lúc
-    [task_tomtom, task_here]
+    tomtom_incidents >> transform

@@ -1,0 +1,17 @@
+# Bí mật: không bao giờ đưa vào image (truyền qua biến môi trường khi chạy)
+.env
+
+# Môi trường ảo và cache Python
+venv/
+__pycache__/
+*.pyc
+
+# Airflow: log, database, mật khẩu admin, cấu hình máy local
+airflow/
+
+# Git và file của trình soạn thảo
+.git/
+.gitignore
+.dockerignore
+.vscode/
+.idea/
