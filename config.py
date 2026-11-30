@@ -6,7 +6,9 @@ ENV_FILE = Path(__file__).resolve().parent / ".env"
 
 
 def _load_env(path):
-    if not path.exists():
+    # Không có hoặc không đọc được (vd. trong container Airflow: .env thuộc user khác với
+    # quyền 600) thì bỏ qua; khi đó cấu hình phải đến từ biến môi trường (docker-compose).
+    if not path.exists() or not os.access(path, os.R_OK):
         return
     for line in path.read_text(encoding="utf-8").splitlines():
         line = line.strip()
