@@ -1,4 +1,4 @@
-streamlit
+streamlit>=1.67  # bản cũ hơn đặt sai vị trí tooltip của bản đồ (pydeck)
 pandas
 mysql-connector-python
 requests

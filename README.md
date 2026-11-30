@@ -55,6 +55,8 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 │   └── dags/
 │       └── tomtom_dag.py          # DAG lên lịch toàn bộ pipeline
 ├── config.py                      # Đọc .env, cấu hình DB dùng chung, che key trong log
+├── roads.py                       # Danh sách tuyến đường + tọa độ (dùng chung)
+├── db_schema.py                   # Tự tạo bảng road_geometry, cột lat/lon cho sự cố
 ├── .env.example                   # Mẫu file .env (sao chép thành .env)
 ├── dashboard.py                   # Dashboard Streamlit
 ├── docker-compose.yml             # MySQL 8.0
@@ -338,7 +340,8 @@ DAG dùng đường dẫn tuyệt đối của máy phát triển (`PROJECT_DIR`
 | `traffic_incidents` | Dữ liệu sự cố thô lấy từ TomTom. |
 | `dim_time` | Chiều thời gian dùng để phân tích sự cố. |
 | `dim_location` | Chiều tuyến đường/vị trí dùng để phân tích sự cố. |
-| `fact_traffic` | Bảng sự kiện giao thông được tạo từ dữ liệu sự cố và các bảng chiều. |
+| `fact_traffic` | Bảng sự kiện giao thông được tạo từ dữ liệu sự cố và các bảng chiều (có `lat`/`lon` điểm giữa sự cố). |
+| `road_geometry` | Hình dạng mới nhất của đoạn đường mà API dùng để đo tốc độ, dùng để vẽ tuyến trên bản đồ. Tự tạo khi chạy script. |
 
 ## Khắc phục sự cố
 
@@ -355,7 +358,7 @@ DAG dùng đường dẫn tuyệt đối của máy phát triển (`PROJECT_DIR`
 - DAG dùng đường dẫn tuyệt đối phụ thuộc máy.
 - Chưa có kiểm thử tự động.
 - `transform_data.py` quét lại toàn bộ `traffic_incidents` mỗi lần chạy, sẽ chậm dần khi dữ liệu tăng.
-- Danh sách tuyến đường và tọa độ đang khai báo riêng ở từng script và dashboard; một số tên chưa khớp nhau nên hiển thị sai vị trí trên bản đồ.
+- HERE trả về mọi đoạn đường trong bán kính 500 m; script chọn đoạn theo từ khóa trong `HERE_MATCH` (`roads.py`), nếu không khớp thì lấy đoạn gần nhất. Tọa độ điểm đo của Cầu Thanh Trì và Cầu Nhật Tân chưa nằm đúng trên cầu.
 - Các sự cố thu thập trước ngày 29/11/2026 không có tên đường, do khi đó API TomTom chưa được yêu cầu trả về trường `from`/`to`.
 
 ## Giấy phép
