@@ -1,12 +1,14 @@
 import mysql.connector
 
 from config import DB_CONFIG as db_config
+from db_schema import ensure_map_schema
 
 
 def transform():
     try:
         conn = mysql.connector.connect(**db_config)
         cursor = conn.cursor()
+        ensure_map_schema(cursor)
 
         # 1. Nạp dim_time
         cursor.execute("""
@@ -23,8 +25,8 @@ def transform():
 
         # 3. Nạp fact_traffic
         cursor.execute("""
-            INSERT INTO fact_traffic (incident_id, time_id, location_id, magnitude_of_delay, length, delay)
-            SELECT ti.incident_id, dt.time_id, dl.location_id, ti.magnitude_of_delay, ti.length, ti.delay
+            INSERT INTO fact_traffic (incident_id, time_id, location_id, magnitude_of_delay, length, delay, lat, lon)
+            SELECT ti.incident_id, dt.time_id, dl.location_id, ti.magnitude_of_delay, ti.length, ti.delay, ti.lat, ti.lon
             FROM traffic_incidents ti
             JOIN dim_time dt ON ti.record_time = dt.record_time
             JOIN dim_location dl ON ti.from_road = dl.from_road AND ti.to_road = dl.to_road

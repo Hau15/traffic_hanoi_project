@@ -3,6 +3,7 @@ import mysql.connector
 from datetime import datetime
 
 from config import DB_CONFIG as db_config, redact, require
+from db_schema import ensure_map_schema
 
 
 # 2. Cấu hình TomTom API
@@ -13,7 +14,7 @@ BBOX = '105.50,20.80,106.20,21.30'
 TOMTOM_URL = 'https://api.tomtom.com/traffic/services/5/incidentDetails'
 # Mặc định API v5 chỉ trả về vài trường cơ bản, KHÔNG có tên đường (from/to),
 # nên phải liệt kê rõ các trường cần lấy.
-FIELDS = '{incidents{type,properties{id,iconCategory,magnitudeOfDelay,from,to,length,delay}}}'
+FIELDS = '{incidents{type,geometry{type,coordinates},properties{id,iconCategory,magnitudeOfDelay,from,to,length,delay}}}'
 PARAMS = {'bbox': BBOX, 'key': API_KEY, 'fields': FIELDS}
 
 
@@ -25,6 +26,19 @@ def fetch_incidents():
         # Thông báo lỗi gốc chứa URL kèm key: che key và bỏ traceback gốc
         raise RuntimeError(f"Lỗi gọi API TomTom: {redact(e)}") from None
     return response.json()
+
+
+def midpoint(geometry):
+    """Trả về (vĩ độ, kinh độ) điểm giữa của sự cố; GeoJSON lưu [kinh độ, vĩ độ]."""
+    geometry = geometry or {}
+    coords = geometry.get('coordinates') or []
+    if geometry.get('type') == 'Point' and len(coords) >= 2:
+        lon, lat = coords[:2]
+    elif geometry.get('type') == 'LineString' and coords:
+        lon, lat = coords[len(coords) // 2][:2]
+    else:
+        return None, None
+    return lat, lon
 
 
 def main():
@@ -44,9 +58,12 @@ def main():
                 to_road VARCHAR(255),
                 length INT,
                 delay INT,
-                record_time DATETIME
+                record_time DATETIME,
+                lat DOUBLE NULL,
+                lon DOUBLE NULL
             )
         ''')
+        ensure_map_schema(cursor)  # bổ sung cột lat/lon cho bảng đã tạo từ trước
 
         # Gọi API TomTom
         print("Đang gọi API TomTom lấy dữ liệu giao thông Hà Nội...")
@@ -67,12 +84,13 @@ def main():
                 to_road = props.get('to', '')
                 length = round(props.get('length') or 0)
                 delay = props.get('delay') or 0  # API trả về null khi chưa ước tính được
+                lat, lon = midpoint(inc.get('geometry'))
 
                 # Lệnh Nạp dữ liệu
                 sql = """INSERT INTO traffic_incidents 
-                         (incident_id, magnitude_of_delay, from_road, to_road, length, delay, record_time) 
-                         VALUES (%s, %s, %s, %s, %s, %s, %s)"""
-                val = (incident_id, magnitude, from_road, to_road, length, delay, now)
+                         (incident_id, magnitude_of_delay, from_road, to_road, length, delay, record_time, lat, lon)
+                         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"""
+                val = (incident_id, magnitude, from_road, to_road, length, delay, now, lat, lon)
                 cursor.execute(sql, val)
             
             conn.commit()
