@@ -1,15 +1,83 @@
-version: '3.8'
+# Chạy cả hệ thống: docker compose up -d --build
+#   Dashboard: http://localhost:8501
+#   Airflow:   http://localhost:8080 (admin / AIRFLOW_ADMIN_PASSWORD trong .env)
+# Các giá trị ${...} lấy từ file .env cạnh file này. Các cổng chỉ mở trên 127.0.0.1.
+
+x-app-env: &app-env
+  # Container mặc định chạy giờ UTC; các script ghi datetime.now() (không kèm múi giờ)
+  # nên phải chạy theo giờ Việt Nam, giống khi chạy trên máy.
+  TZ: Asia/Ho_Chi_Minh
+  DB_HOST: mysql-db  # trong mạng Docker, MySQL có tên là mysql-db (không phải localhost)
+  DB_USER: root
+  DB_PASSWORD: ${DB_PASSWORD:-root}
+  DB_NAME: ${DB_NAME:-traffic_db}
+  TOMTOM_API_KEY: ${TOMTOM_API_KEY:?Thiếu TOMTOM_API_KEY trong .env}
+  HERE_API_KEY: ${HERE_API_KEY:?Thiếu HERE_API_KEY trong .env}
+
 services:
   mysql-db:
     image: mysql:8.0
     container_name: traffic_mysql
     environment:
-      MYSQL_ROOT_PASSWORD: root
-      MYSQL_DATABASE: traffic_db
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:-root}
+      MYSQL_DATABASE: ${DB_NAME:-traffic_db}
     ports:
-      - "3306:3306"
+      - "127.0.0.1:3306:3306"  # để các script chạy trên máy (ngoài Docker) vẫn kết nối được
     volumes:
       - mysql_data:/var/lib/mysql
+      # Chỉ chạy khi volume còn trống (máy mới): tạo sẵn toàn bộ bảng
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  dashboard:
+    build: .
+    container_name: traffic_dashboard
+    environment: *app-env
+    ports:
+      - "127.0.0.1:8501:8501"
+    depends_on:
+      mysql-db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  airflow:
+    build:
+      context: .
+      dockerfile: Dockerfile.airflow
+    container_name: traffic_airflow
+    # standalone = scheduler + webserver + triggerer trong một container (môi trường dev).
+    # Xóa file .pid còn sót từ container trước, nếu không webserver tưởng đang chạy rồi và tự tắt.
+    command: ["bash", "-c", "rm -f /opt/airflow/airflow-*.pid && exec airflow standalone"]
+    environment:
+      <<: *app-env
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/project/airflow/dags
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      # Cho phép gọi REST API bằng tài khoản admin (mặc định chỉ chấp nhận phiên đăng nhập web)
+      AIRFLOW__API__AUTH_BACKENDS: airflow.api.auth.backend.basic_auth,airflow.api.auth.backend.session
+      # DAG chạy script trong /opt/project bằng Python của image (đã cài thư viện)
+      TRAFFIC_PROJECT_DIR: /opt/project
+      TRAFFIC_PYTHON: python
+      PYTHONDONTWRITEBYTECODE: "1"
+      # Tạo sẵn tài khoản admin với mật khẩu cố định (lấy từ .env)
+      _AIRFLOW_DB_MIGRATE: "true"
+      _AIRFLOW_WWW_USER_CREATE: "true"
+      _AIRFLOW_WWW_USER_USERNAME: admin
+      _AIRFLOW_WWW_USER_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:?Thiếu AIRFLOW_ADMIN_PASSWORD trong .env}
+    volumes:
+      - ./:/opt/project:ro          # code dự án (chỉ đọc)
+      - airflow_home:/opt/airflow   # database, log của Airflow
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      mysql-db:
+        condition: service_healthy
+    restart: unless-stopped
 
 volumes:
   mysql_data:
+  airflow_home:

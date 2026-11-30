@@ -31,8 +31,9 @@ HERE_ROADS = {
 }
 
 # HERE trả về MỌI đoạn đường giao với vòng tròn 500 m (có khi vài chục đoạn, kể cả
-# ngõ nhỏ). Đoạn được chọn là đoạn có mô tả chứa từ khóa dưới đây (HERE viết
-# không dấu); nếu không đoạn nào khớp thì lấy đoạn gần tâm vòng tròn nhất.
+# ngõ nhỏ). Tuyến = TẤT CẢ các đoạn có mô tả chứa từ khóa dưới đây (HERE viết không
+# dấu; một tuyến thường gồm nhiều đoạn: mỗi chiều, mỗi nhánh), tốc độ lấy trung bình
+# theo chiều dài. Nếu không đoạn nào khớp thì lấy một đoạn gần tâm vòng tròn nhất.
 HERE_MATCH = {
     "Vành Đai 3 trên cao (Mai Dịch)": "Mai Dich",
     "Cầu Thanh Trì (Hoàng Mai)": "Thanh Tri",

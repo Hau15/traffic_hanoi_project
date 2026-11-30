@@ -1,11 +1,16 @@
+import os
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from airflow import DAG
 from airflow.operators.bash import BashOperator
 
-PROJECT_DIR = "/home/bui-duc-hau/traffic_hanoi_project"
-# Dùng Python trong venv vì Python hệ thống không có mysql-connector
-PYTHON = f"{PROJECT_DIR}/venv/bin/python"
+# Thư mục dự án = hai cấp trên thư mục chứa DAG (<dự án>/airflow/dags/tomtom_dag.py).
+# Có thể ghi đè bằng biến môi trường, ví dụ trong docker-compose.
+PROJECT_DIR = os.getenv("TRAFFIC_PROJECT_DIR", str(Path(__file__).resolve().parents[2]))
+# Chạy trên máy: Python trong venv (Python hệ thống không có mysql-connector).
+# Trong container Airflow: TRAFFIC_PYTHON=python (thư viện đã cài sẵn trong image).
+PYTHON = os.getenv("TRAFFIC_PYTHON", f"{PROJECT_DIR}/venv/bin/python")
 
 default_args = {
     "owner": "airflow",

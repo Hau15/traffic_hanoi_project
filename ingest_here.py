@@ -20,18 +20,34 @@ def distance_m(lat1, lon1, lat2, lon2):
     return math.hypot(dx, dy)
 
 
-def pick_result(results, road_name):
-    """Chọn đúng đoạn đường cần đo trong các kết quả HERE (xem HERE_MATCH trong roads.py)."""
+def pick_results(results, road_name):
+    """Chọn các đoạn thuộc tuyến cần đo trong kết quả HERE (xem HERE_MATCH trong roads.py).
+
+    Một tuyến thường gồm nhiều đoạn cùng tên (mỗi chiều đường, mỗi nhánh cầu vượt), có cả
+    mẩu chỉ vài chục mét: lấy TẤT CẢ các đoạn khớp tên. Nếu không đoạn nào khớp tên thì
+    lấy một đoạn gần tâm vòng tròn nhất.
+    """
     lat, lon = HERE_ROADS[road_name]
     keyword = HERE_MATCH.get(road_name, "").lower()
+    usable = [r for r in results if r.get('currentFlow', {}).get('speed') is not None]
 
     def dist(result):
         points = [p for link in result.get('location', {}).get('shape', {}).get('links', [])
                   for p in link.get('points', [])]
         return min((distance_m(lat, lon, p['lat'], p['lng']) for p in points), default=math.inf)
 
-    matches = [r for r in results if keyword and keyword in r.get('location', {}).get('description', '').lower()]
-    return min(matches or results, key=dist)
+    matches = [r for r in usable if keyword and keyword in r.get('location', {}).get('description', '').lower()]
+    return matches or ([min(usable, key=dist)] if usable else [])
+
+
+def combine_flow(results):
+    """Tốc độ hiện tại / bình thường (m/s) trung bình theo chiều dài các đoạn."""
+    weights = [max(r.get('location', {}).get('length') or 0, 1) for r in results]
+    total = sum(weights)
+    speed = sum(w * r['currentFlow']['speed'] for w, r in zip(weights, results)) / total
+    free = sum(w * (r['currentFlow'].get('freeFlow') or r['currentFlow']['speed'])
+               for w, r in zip(weights, results)) / total
+    return speed, free
 
 
 def get_db_connection():
@@ -54,13 +70,13 @@ def fetch_and_insert_here_data():
             response = requests.get(HERE_URL, params=params, timeout=15)
             if response.status_code == 200:
                 data = response.json()
-                if data.get('results'):
-                    result = pick_result(data['results'], road_name)
-                    current_flow = result['currentFlow']
-                    
+                chosen = pick_results(data.get('results', []), road_name)
+                if chosen:
+                    speed, free = combine_flow(chosen)
+
                     # API v7 trả về m/s, nhân 3.6 để đổi sang km/h
-                    current_speed = int(current_flow['speed'] * 3.6)
-                    free_flow = int(current_flow['freeFlow'] * 3.6)
+                    current_speed = round(speed * 3.6)
+                    free_flow = round(free * 3.6)
                     
                     travel_time = int(1000 / (current_speed * 1000 / 3600)) if current_speed > 0 else 9999
                     
@@ -69,11 +85,13 @@ def fetch_and_insert_here_data():
                                             VALUES (%s, %s, %s, %s, %s, %s)
                                         """, (road_name, current_speed, free_flow, travel_time, current_time, 'here'))
                     
-                    links = result.get('location', {}).get('shape', {}).get('links', [])
-                    paths = [[[pt['lng'], pt['lat']] for pt in link.get('points', [])] for link in links]
+                    paths = [[[pt['lng'], pt['lat']] for pt in link.get('points', [])]
+                             for r in chosen for link in r.get('location', {}).get('shape', {}).get('links', [])]
                     save_road_geometry(cursor, road_name, 'here', paths, current_time)
 
-                    print(f"[HERE] Ghi thành công dữ liệu cho: {road_name}")
+                    length = sum(r.get('location', {}).get('length') or 0 for r in chosen)
+                    print(f"[HERE] Ghi thành công dữ liệu cho: {road_name} "
+                          f"({len(chosen)} đoạn, {length / 1000:.1f} km, {current_speed}/{free_flow} km/h)")
                 else:
                     print(f"[HERE] Không có xe chạy qua {road_name} lúc này.")
             else:

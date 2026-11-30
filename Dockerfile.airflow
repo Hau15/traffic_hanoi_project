@@ -1,0 +1,5 @@
+# Airflow + thư viện mà các script thu thập dữ liệu cần.
+# Cố định phiên bản Airflow khi cài thêm gói để pip không vô tình nâng/hạ cấp Airflow.
+FROM apache/airflow:2.11.2-python3.12
+
+RUN pip install --no-cache-dir "apache-airflow==${AIRFLOW_VERSION}" requests mysql-connector-python

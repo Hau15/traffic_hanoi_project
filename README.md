@@ -40,8 +40,8 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 | **Requests** | Gửi HTTP request đến các API giao thông. |
 | **MySQL 8.0** | Lưu trữ dữ liệu lưu lượng, sự cố và các bảng phục vụ phân tích. |
 | **mysql-connector-python** | Kết nối Python với MySQL để đọc và ghi dữ liệu. |
-| **Docker / Docker Compose** | Compose khởi chạy MySQL và lưu dữ liệu qua volume; `Dockerfile` đóng gói dashboard. |
-| **Apache Airflow** | Lên lịch và điều phối toàn bộ pipeline thu thập và biến đổi; Airflow không được khởi chạy bởi Compose hiện tại. |
+| **Docker / Docker Compose** | Một lệnh `docker compose up` chạy MySQL, dashboard và Airflow; dữ liệu giữ trong volume. |
+| **Apache Airflow** | Lên lịch và điều phối toàn bộ pipeline thu thập và biến đổi (chạy trong container `traffic_airflow`). |
 | **Pandas** | Đọc kết quả truy vấn MySQL thành DataFrame để hiển thị. |
 | **Streamlit** | Xây dựng giao diện dashboard tương tác. |
 | **Plotly Express / pydeck** | Vẽ biểu đồ và bản đồ trạng thái giao thông (pydeck được cài kèm Streamlit). |
@@ -59,8 +59,10 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 ├── db_schema.py                   # Tự tạo bảng road_geometry, cột lat/lon cho sự cố
 ├── .env.example                   # Mẫu file .env (sao chép thành .env)
 ├── dashboard.py                   # Dashboard Streamlit
-├── docker-compose.yml             # MySQL 8.0
+├── db/init.sql                    # Tạo toàn bộ bảng khi MySQL khởi động lần đầu
+├── docker-compose.yml             # MySQL + dashboard + Airflow
 ├── Dockerfile                     # Image chạy dashboard
+├── Dockerfile.airflow             # Image Airflow + thư viện của các script
 ├── requirements.txt               # Thư viện Python
 ├── ingest_tomtom_flow.py          # Thu thập tốc độ từ TomTom Flow API
 ├── ingest_tomtom_incidents.py     # Thu thập sự cố từ TomTom Incident API
@@ -124,7 +126,7 @@ flowchart LR
 
 1. Các script gọi API TomTom/HERE và lấy dữ liệu giao thông theo tọa độ hoặc vùng đã cấu hình.
 2. Dữ liệu luồng giao thông được ghi vào `fact_flow`; dữ liệu sự cố ban đầu được ghi vào `traffic_incidents`.
-3. `transform_data.py` lấy dữ liệu sự cố thô, nạp chiều thời gian và địa điểm, rồi ghi các bản ghi phân tích vào `fact_traffic`.
+3. `transform_data.py` lấy các dòng sự cố thô **mới** (sau mốc lưu trong `etl_state`), nạp chiều thời gian và địa điểm, rồi ghi các bản ghi phân tích vào `fact_traffic`.
 4. `dashboard.py` truy vấn MySQL, hiển thị chỉ số hiện tại, biểu đồ lịch sử và danh sách sự cố; giao diện tự làm mới khoảng mỗi 60 giây.
 
 ## Yêu cầu
@@ -152,80 +154,38 @@ git clone https://github.com/Hau15/traffic_hanoi_project.git
 cd traffic_hanoi_project
 ```
 
-Khởi động MySQL:
+Tạo file `.env` (xem [Cấu hình API](#cấu-hình-api)), rồi chạy cả hệ thống bằng một lệnh:
 
 ```bash
-docker compose up -d mysql-db
+cp .env.example .env && chmod 600 .env   # rồi điền key thật và AIRFLOW_ADMIN_PASSWORD
+docker compose up -d --build
 ```
 
-Compose hiện tại tạo MySQL 8.0, database `traffic_db`, ánh xạ cổng `3306` và lưu dữ liệu trong Docker volume `mysql_data`.
+| Dịch vụ | Container | Địa chỉ |
+|---|---|---|
+| Dashboard | `traffic_dashboard` | http://localhost:8501 |
+| Airflow | `traffic_airflow` | http://localhost:8080 (tài khoản `admin`, mật khẩu `AIRFLOW_ADMIN_PASSWORD` trong `.env`) |
+| MySQL 8.0 | `traffic_mysql` | `localhost:3306` |
 
-> Cấu hình trong `docker-compose.yml` hiện dùng thông tin mặc định, không phù hợp môi trường production. Hãy đổi mật khẩu và không dùng tài khoản `root` cho ứng dụng trong môi trường triển khai thực tế.
+- Lần đầu (volume trống), MySQL tự tạo toàn bộ bảng từ `db/init.sql`.
+- Dashboard và Airflow chờ MySQL sẵn sàng (health check) rồi mới khởi động. Lần đầu, vào giao diện Airflow để **bật (unpause)** DAG `hanoi_traffic_master_pipeline`.
+- Các cổng chỉ mở trên `127.0.0.1`, máy khác trong mạng không truy cập được.
+- Container chạy theo giờ Việt Nam (`TZ=Asia/Ho_Chi_Minh`) để thời gian ghi vào DB giống khi chạy script trên máy.
+- Dừng: `docker compose stop` (giữ dữ liệu). Xem log: `docker compose logs -f airflow`.
+
+> Cấu hình trong `docker-compose.yml` dùng tài khoản `root` của MySQL và Airflow `standalone` (SQLite, chạy tuần tự): phù hợp môi trường phát triển, không phù hợp production.
 
 ## Cấu hình cơ sở dữ liệu
 
 Thông tin kết nối được đọc từ các biến `DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` trong `.env` (mặc định `localhost`, `root`/`root`, `traffic_db`). Tất cả script dùng chung cấu hình này qua `config.py`.
 
-Compose **chỉ khởi tạo database**, không tự tạo toàn bộ bảng mà các script cần. Có thể tạo các bảng tối thiểu dưới đây sau khi MySQL sẵn sàng:
+Khi chạy bằng Compose, MySQL tự tạo toàn bộ bảng từ `db/init.sql` ở lần khởi động đầu tiên (volume trống). File này được sinh từ database đang chạy (`SHOW CREATE TABLE`). Các script cũng tự tạo/bổ sung `road_geometry`, `etl_state` và cột `lat`/`lon` nếu còn thiếu (`db_schema.py`, `transform_data.py`).
 
-```sql
-USE traffic_db;
+Với MySQL có sẵn ngoài Compose, tạo bảng bằng:
 
-CREATE TABLE IF NOT EXISTS fact_flow (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY,
-    road_name VARCHAR(255) NOT NULL,
-    record_time DATETIME NOT NULL,
-    current_speed DECIMAL(8, 2) NOT NULL DEFAULT 0,
-    free_flow_speed DECIMAL(8, 2) NOT NULL DEFAULT 0,
-    travel_time INT NOT NULL DEFAULT 0,
-    confidence DECIMAL(5, 4) NULL,
-    api_source VARCHAR(32) NULL DEFAULT 'tomtom',
-    INDEX idx_flow_road_time (road_name, record_time)
-);
-
-CREATE TABLE IF NOT EXISTS traffic_incidents (
-    id INT AUTO_INCREMENT PRIMARY KEY,
-    incident_id VARCHAR(100) NOT NULL,
-    magnitude_of_delay INT DEFAULT 0,
-    from_road VARCHAR(255) DEFAULT '',
-    to_road VARCHAR(255) DEFAULT '',
-    length INT DEFAULT 0,
-    delay INT DEFAULT 0,
-    record_time DATETIME NOT NULL,
-    INDEX idx_incident_record_time (incident_id, record_time)
-);
-
-CREATE TABLE IF NOT EXISTS dim_time (
-    time_id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-    record_time DATETIME NOT NULL,
-    record_date DATE NULL,
-    record_hour TINYINT NULL,
-    day_of_week TINYINT NULL,
-    UNIQUE KEY uq_dim_time_record_time (record_time)
-);
-
-CREATE TABLE IF NOT EXISTS dim_location (
-    location_id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-    from_road VARCHAR(255) NOT NULL DEFAULT '',
-    to_road VARCHAR(255) NOT NULL DEFAULT '',
-    UNIQUE KEY uq_dim_location_roads (from_road, to_road)
-);
-
-CREATE TABLE IF NOT EXISTS fact_traffic (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY,
-    incident_id VARCHAR(100) NOT NULL,
-    time_id BIGINT NOT NULL,
-    location_id BIGINT NOT NULL,
-    magnitude_of_delay INT DEFAULT 0,
-    length INT DEFAULT 0,
-    delay INT DEFAULT 0,
-    UNIQUE KEY uq_fact_traffic_incident_time (incident_id, time_id),
-    INDEX idx_fact_traffic_time (time_id),
-    INDEX idx_fact_traffic_location (location_id)
-);
+```bash
+mysql -uroot -p traffic_db < db/init.sql
 ```
-
-> Đây là schema tối thiểu tương thích với các câu lệnh hiện có, không phải migration hoàn chỉnh. Nên quản lý schema bằng migration và kiểm thử trên bản sao dữ liệu trước khi triển khai.
 
 ## Cấu hình API
 
@@ -291,14 +251,7 @@ streamlit run dashboard.py
 
 Sau đó mở địa chỉ Streamlit hiển thị trong terminal (thường là `http://localhost:8501`). Dashboard tự tải lại sau khoảng 60 giây.
 
-Chạy dashboard bằng Docker (truyền cấu hình qua `--env-file` vì `.env` không nằm trong image):
-
-```bash
-docker build -t traffic-dashboard .
-docker run --env-file .env --network host traffic-dashboard
-```
-
-`--network host` cho phép container kết nối MySQL ở `localhost:3306` (Linux). Trên macOS/Windows, đặt `DB_HOST=host.docker.internal` và dùng `-p 8501:8501` thay cho `--network host`.
+Cách đơn giản nhất là chạy cả hệ thống bằng `docker compose up -d` (xem [Cài đặt](#cài-đặt)); các lệnh trên dùng khi muốn chạy từng script trên máy (MySQL ở `localhost:3306`).
 
 ### Thứ tự dữ liệu gợi ý
 
@@ -319,18 +272,24 @@ ingest_here_flow          (song song)
 ingest_tomtom_incidents ──► transform_incidents
 ```
 
-- Mỗi task chạy script bằng Python trong `venv/` của dự án và có giới hạn 5 phút.
+- Khi chạy bằng Compose, task chạy script trong `/opt/project` (thư mục dự án gắn vào container, chỉ đọc) bằng Python của image Airflow. Khi chạy Airflow trên máy, task dùng Python trong `venv/` của dự án. Có thể ghi đè bằng biến `TRAFFIC_PROJECT_DIR` và `TRAFFIC_PYTHON`.
+- Mỗi task có giới hạn 5 phút.
 - Script báo lỗi (exit code 1) khi gặp lỗi DB, khi API sự cố lỗi, hoặc khi **tất cả** các điểm thu thập tốc độ đều lỗi (ví dụ key hết hạn). Lỗi lẻ tẻ ở một vài điểm chỉ được ghi cảnh báo. Task lỗi được Airflow chạy lại 1 lần sau 5 phút.
 - API key trong thông báo lỗi được thay bằng `***` trước khi ghi vào log.
+- `transform_data.py` chạy tăng dần: chỉ xử lý các dòng `traffic_incidents` có `id` lớn hơn mốc trong bảng `etl_state`; việc nạp dữ liệu và cập nhật mốc nằm trong cùng một transaction.
 
-DAG dùng đường dẫn tuyệt đối của máy phát triển (`PROJECT_DIR` trong DAG). Trên máy khác, cần:
+Chạy Airflow trên máy (không dùng Docker), chỉ nên chọn một trong hai cách để tránh thu thập trùng:
 
-1. Cài đặt và khởi động Airflow, trỏ `dags_folder` tới `airflow/dags` của dự án.
-2. Sửa `PROJECT_DIR` trong DAG thành đường dẫn dự án trên máy/worker chạy Airflow.
-3. Tạo `venv/` và file `.env` trong thư mục dự án.
-4. Bật DAG trong giao diện Airflow.
+```bash
+AIRFLOW_HOME=$PWD/airflow venv/bin/airflow standalone
+```
 
-`docker-compose.yml` hiện chỉ khởi chạy MySQL, **không** khởi chạy Airflow.
+REST API của Airflow trong Compose chấp nhận đăng nhập bằng tài khoản admin, ví dụ kích hoạt một lượt chạy:
+
+```bash
+curl -u admin:$AIRFLOW_ADMIN_PASSWORD -X POST -H 'Content-Type: application/json' -d '{}' \
+  http://localhost:8080/api/v1/dags/hanoi_traffic_master_pipeline/dagRuns
+```
 
 ## Cấu trúc dữ liệu
 
@@ -342,24 +301,24 @@ DAG dùng đường dẫn tuyệt đối của máy phát triển (`PROJECT_DIR`
 | `dim_location` | Chiều tuyến đường/vị trí dùng để phân tích sự cố. |
 | `fact_traffic` | Bảng sự kiện giao thông được tạo từ dữ liệu sự cố và các bảng chiều (có `lat`/`lon` điểm giữa sự cố). |
 | `road_geometry` | Hình dạng mới nhất của đoạn đường mà API dùng để đo tốc độ, dùng để vẽ tuyến trên bản đồ. Tự tạo khi chạy script. |
+| `etl_state` | Mốc `id` cuối cùng của `traffic_incidents` đã được `transform_data.py` nạp vào Star Schema. |
 
 ## Khắc phục sự cố
 
 - **Không kết nối được MySQL:** kiểm tra `docker compose ps`, cổng `3306`, thông tin đăng nhập và database `traffic_db`.
-- **Unknown database/table:** chờ MySQL khởi động xong và tạo các bảng cần thiết theo phần [Cấu hình cơ sở dữ liệu](#cấu-hình-cơ-sở-dữ-liệu).
+- **Unknown database/table:** chờ MySQL khởi động xong; nếu volume đã có từ trước khi có `db/init.sql`, tạo bảng bằng `db/init.sql` (xem [Cấu hình cơ sở dữ liệu](#cấu-hình-cơ-sở-dữ-liệu)).
 - **`Thiếu biến môi trường ...`:** chưa có file `.env` hoặc thiếu key trong đó; xem phần [Cấu hình API](#cấu-hình-api).
 - **API trả lỗi hoặc không có dữ liệu:** kiểm tra API key, quyền sử dụng dịch vụ, giới hạn request, tham số tọa độ và kết nối Internet. Lỗi `401 Unauthorized` nghĩa là key sai hoặc đã bị thu hồi.
 - **Dashboard báo lỗi bảng/cột:** xác nhận schema khớp với các truy vấn trong `dashboard.py`, và đã chạy các bước ingest/transform cần thiết.
-- **Airflow không chạy task:** xác nhận DAG đã được nạp, `PROJECT_DIR` đúng trên worker, `venv/` và `.env` tồn tại trong thư mục dự án.
+- **Airflow không chạy task:** xác nhận DAG đã được bật (unpause) và không có lỗi nạp DAG (`docker compose exec airflow airflow dags list-import-errors`); xem log task trong giao diện Airflow.
+- **Giờ trên dashboard lệch 7 tiếng:** container phải có `TZ=Asia/Ho_Chi_Minh` (đã đặt trong `docker-compose.yml`).
 
 ## Hạn chế hiện tại
 
-- Docker Compose chưa có health check, khởi tạo schema tự động, dịch vụ dashboard hoặc Airflow.
-- DAG dùng đường dẫn tuyệt đối phụ thuộc máy.
+- Airflow chạy chế độ `standalone` (SQLite, chạy tuần tự từng task): đủ cho môi trường phát triển, không phù hợp production.
 - Chưa có kiểm thử tự động.
-- `transform_data.py` quét lại toàn bộ `traffic_incidents` mỗi lần chạy, sẽ chậm dần khi dữ liệu tăng.
-- HERE trả về mọi đoạn đường trong bán kính 500 m; script chọn đoạn theo từ khóa trong `HERE_MATCH` (`roads.py`), nếu không khớp thì lấy đoạn gần nhất. Tọa độ điểm đo của Cầu Thanh Trì và Cầu Nhật Tân chưa nằm đúng trên cầu.
-- Các sự cố thu thập trước ngày 29/11/2026 không có tên đường, do khi đó API TomTom chưa được yêu cầu trả về trường `from`/`to`.
+- HERE trả về mọi đoạn đường trong bán kính 500 m; script lấy tất cả các đoạn khớp từ khóa trong `HERE_MATCH` (`roads.py`) và tính tốc độ trung bình theo chiều dài, nếu không đoạn nào khớp thì lấy đoạn gần nhất (Cầu Thanh Trì, Cầu Nhật Tân hiện thuộc trường hợp này). Thêm tuyến HERE mới cần kiểm tra trên bản đồ xem đoạn được chọn có đúng không.
+- Các sự cố thu thập trước ngày 29/11/2026 không có tên đường và `incident_id` (rỗng), do khi đó API TomTom chưa được yêu cầu trả về các trường này.
 
 ## Giấy phép
 

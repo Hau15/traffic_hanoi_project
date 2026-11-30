@@ -108,7 +108,7 @@ def load_incidents():
     """)
 
 
-@st.cache_data(ttl=300)
+@st.cache_data(ttl=60)  # cùng chu kỳ làm mới: hình dạng đổi thì bản đồ cập nhật ngay
 def load_geometry():
     return query("SELECT road_name, paths FROM road_geometry")
 
