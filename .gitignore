@@ -8,3 +8,6 @@ airflow/airflow.cfg
 airflow/standalone_admin_password.txt
 airflow/webserver_config.py
 airflow/*.pid
+
+# Test
+.pytest_cache/
