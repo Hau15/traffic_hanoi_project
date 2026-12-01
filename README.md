@@ -15,6 +15,7 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 - [Cấu hình cơ sở dữ liệu](#cấu-hình-cơ-sở-dữ-liệu)
 - [Cấu hình API](#cấu-hình-api)
 - [Chạy dự án](#chạy-dự-án)
+- [Kiểm thử](#kiểm-thử)
 - [Airflow](#airflow)
 - [Cấu trúc dữ liệu](#cấu-trúc-dữ-liệu)
 - [Khắc phục sự cố](#khắc-phục-sự-cố)
@@ -59,7 +60,19 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 ├── roads.py                       # Danh sách tuyến đường + tọa độ (dùng chung)
 ├── db_schema.py                   # Tự tạo bảng road_geometry, cột lat/lon cho sự cố
 ├── .env.example                   # Mẫu file .env (sao chép thành .env)
-├── dashboard.py                   # Dashboard Streamlit
+├── app.py                         # Điểm vào dashboard: streamlit run app.py
+├── analytics/                     # Tính toán thuần (pandas), không phụ thuộc Streamlit/MySQL
+│   ├── periods.py                 #   kỳ ngày/tuần/tháng/năm/tùy chọn, kỳ trước, độ phủ
+│   ├── metrics.py                 #   phút đi/chậm thêm, xếp hạng tuyến, so sánh công bằng
+│   ├── heatmap.py, series.py      #   lưới bản đồ nhiệt, chuỗi cho biểu đồ đường
+│   └── geo.py, incidents.py       #   độ dài đoạn đường, ghép sự cố với tuyến
+├── dashboard/                     # Giao diện Streamlit
+│   ├── data.py                    #   MỌI câu SQL của dashboard (có cache)
+│   ├── charts.py                  #   dựng biểu đồ Plotly
+│   ├── format.py, theme.py        #   định dạng số/giờ kiểu Việt Nam, màu sắc
+│   └── tabs/                      #   overview, history, traffic_map, incidents: mỗi tab một file
+├── tests/                         # pytest cho analytics/ và format (không cần MySQL)
+├── requirements-dev.txt           # Thư viện để chạy test
 ├── db/init.sql                    # Tạo toàn bộ bảng khi MySQL khởi động lần đầu
 ├── docker-compose.yml             # MySQL + dashboard + Airflow
 ├── Dockerfile                     # Image chạy dashboard
@@ -101,7 +114,7 @@ flowchart LR
     end
 
     Transform["transform_data.py"]
-    Dashboard["dashboard.py<br/>Streamlit + Pandas + Plotly"]
+    Dashboard["app.py (dashboard/, analytics/)<br/>Streamlit + Pandas + Plotly"]
     User["Người dùng"]
 
     TTFlow --> FlowScript
@@ -128,7 +141,7 @@ flowchart LR
 1. Các script gọi API TomTom/HERE và lấy dữ liệu giao thông theo tọa độ hoặc vùng đã cấu hình.
 2. Dữ liệu luồng giao thông được ghi vào `fact_flow`; dữ liệu sự cố ban đầu được ghi vào `traffic_incidents`.
 3. `transform_data.py` lấy các dòng sự cố thô **mới** (sau mốc lưu trong `etl_state`), nạp chiều thời gian và địa điểm, rồi ghi các bản ghi phân tích vào `fact_traffic`.
-4. `dashboard.py` truy vấn MySQL, hiển thị chỉ số hiện tại, biểu đồ lịch sử và danh sách sự cố; giao diện tự làm mới khoảng mỗi 60 giây.
+4. Dashboard (`app.py`) truy vấn MySQL qua `dashboard/data.py`, tính toán bằng `analytics/`, hiển thị chỉ số hiện tại, biểu đồ lịch sử và danh sách sự cố; giao diện tự làm mới khoảng mỗi 60 giây.
 
 ## Yêu cầu
 
@@ -247,7 +260,7 @@ python transform_data.py
 Chạy dashboard:
 
 ```bash
-streamlit run dashboard.py
+streamlit run app.py
 ```
 
 Sau đó mở địa chỉ Streamlit hiển thị trong terminal (thường là `http://localhost:8501`). Dashboard tự tải lại sau khoảng 60 giây.
@@ -259,9 +272,26 @@ Cách đơn giản nhất là chạy cả hệ thống bằng `docker compose up
 1. Chạy `ingest_tomtom_incidents.py` để tạo bảng `traffic_incidents` (hoặc tạo bảng bằng schema bên trên) và thu thập sự cố.
 2. Chạy `transform_data.py` để nạp các bảng `dim_time`, `dim_location` và `fact_traffic`.
 3. Chạy `ingest_tomtom_flow.py` và/hoặc `ingest_here.py` để ghi dữ liệu vào `fact_flow`.
-4. Chạy `dashboard.py` để xem dashboard.
+4. Chạy `streamlit run app.py` để xem dashboard.
 
 Dashboard cần có dữ liệu trong `fact_flow` và các bảng Star Schema. Nếu chưa có dữ liệu, một số phần có thể hiển thị trống.
+
+## Kiểm thử
+
+Phần tính toán của dashboard (`analytics/`) và phần định dạng (`dashboard/format.py`) có unit test, chạy không cần MySQL:
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+Hoặc chạy ngay trong container dashboard: `docker compose exec dashboard sh -c "pip install -q pytest && pytest"`.
+
+Quy ước khi sửa dashboard:
+
+- Câu SQL mới đặt trong `dashboard/data.py`; công thức, cách xếp hạng, cách gộp dữ liệu đặt trong `analytics/` (không import `streamlit`), kèm test trong `tests/`.
+- File trong `dashboard/tabs/` chỉ ghép dữ liệu, tính toán và hiển thị.
+- Khi sửa một lỗi tính toán, thêm một test tái hiện lỗi đó (xem các test có ghi "Lỗi cũ").
 
 ## Airflow
 
@@ -310,7 +340,7 @@ curl -u admin:$AIRFLOW_ADMIN_PASSWORD -X POST -H 'Content-Type: application/json
 - **Unknown database/table:** chờ MySQL khởi động xong; nếu volume đã có từ trước khi có `db/init.sql`, tạo bảng bằng `db/init.sql` (xem [Cấu hình cơ sở dữ liệu](#cấu-hình-cơ-sở-dữ-liệu)).
 - **`Thiếu biến môi trường ...`:** chưa có file `.env` hoặc thiếu key trong đó; xem phần [Cấu hình API](#cấu-hình-api).
 - **API trả lỗi hoặc không có dữ liệu:** kiểm tra API key, quyền sử dụng dịch vụ, giới hạn request, tham số tọa độ và kết nối Internet. Lỗi `401 Unauthorized` nghĩa là key sai hoặc đã bị thu hồi.
-- **Dashboard báo lỗi bảng/cột:** xác nhận schema khớp với các truy vấn trong `dashboard.py`, và đã chạy các bước ingest/transform cần thiết.
+- **Dashboard báo lỗi bảng/cột:** xác nhận schema khớp với các truy vấn trong `dashboard/data.py`, và đã chạy các bước ingest/transform cần thiết.
 - **Airflow không chạy task:** xác nhận DAG đã được bật (unpause) và không có lỗi nạp DAG (`docker compose exec airflow airflow dags list-import-errors`); xem log task trong giao diện Airflow.
 - **Giờ trên dashboard lệch 7 tiếng:** container phải có `TZ=Asia/Ho_Chi_Minh` (đã đặt trong `docker-compose.yml`).
 
