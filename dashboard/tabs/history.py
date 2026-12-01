@@ -17,7 +17,7 @@ from dashboard import charts, data
 from dashboard.format import fmt_min, hour_range, hour_with_delay, hours_text, vn_num
 from dashboard.tabs.overview import LENGTH_NOTE
 
-# Từ thời điểm này ingest_here.py mới lấy đủ các đoạn đúng tên của tuyến HERE
+# Từ thời điểm này pipeline/sources/here.py mới lấy đủ các đoạn đúng tên của tuyến HERE
 HERE_FIXED_AT = datetime(2026, 11, 30, 19, 17)
 LOW_COVERAGE = 0.5  # dưới 50% số giờ của kỳ có dữ liệu thì cảnh báo
 
@@ -191,7 +191,8 @@ def render_heatmap(d):
     window = "Cả ngày"
     if column != "Giờ":
         window = c2.selectbox(
-            "Khung giờ so sánh", list(heatmap.TIME_WINDOWS), index=list(heatmap.TIME_WINDOWS).index(heatmap.DEFAULT_WINDOW),
+            "Khung giờ so sánh", list(heatmap.TIME_WINDOWS),
+            index=list(heatmap.TIME_WINDOWS).index(heatmap.DEFAULT_WINDOW),
             key="heat_window",
             help="Chỉ tính các lần đo trong khung giờ này để so sánh công bằng (ngày chỉ đo buổi tối sẽ trông "
                  "'thông thoáng' hơn ngày đo cả giờ tan tầm)")
@@ -233,8 +234,9 @@ def render_road_table(d):
             "delay_text": st.column_config.TextColumn(
                 "Chậm thêm TB (phút)", help="Số phút mất thêm so với lúc đường vắng, trong ngoặc là lần đo tệ nhất"),
             "avoid": st.column_config.TextColumn(
-                "Giờ nên tránh", help="Khung giờ chậm thêm nhiều nhất"
-                                      + ("" if p.kind == "Ngày" else ", chỉ xét khung giờ có dữ liệu ở ít nhất 2 ngày")),
+                "Giờ nên tránh",
+                help="Khung giờ chậm thêm nhiều nhất"
+                     + ("" if p.kind == "Ngày" else ", chỉ xét khung giờ có dữ liệu ở ít nhất 2 ngày")),
             "best": st.column_config.TextColumn(
                 "Giờ nên đi", help=f"Khung giờ chậm thêm ít nhất trong {TRAVEL_HOURS.start}h–{TRAVEL_HOURS.stop}h "
                                    "(không tính đêm khuya), trong các giờ có dữ liệu"),

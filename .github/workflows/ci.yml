@@ -1,0 +1,23 @@
+# Mỗi lần push hoặc mở pull request: kiểm tra code (ruff) và chạy unit test (pytest).
+# Test không cần MySQL hay API key (dùng dữ liệu mẫu), nên chạy được ngay trên GitHub.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"  # giống image Docker
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Kiểm tra code
+        run: ruff check .
+      - name: Unit test
+        run: pytest

@@ -2,4 +2,5 @@
 # Cố định phiên bản Airflow khi cài thêm gói để pip không vô tình nâng/hạ cấp Airflow.
 FROM apache/airflow:2.11.2-python3.12
 
-RUN pip install --no-cache-dir "apache-airflow==${AIRFLOW_VERSION}" requests mysql-connector-python
+# requests / mysql-connector-python ghim theo bản đang chạy ổn cùng Airflow 2.11.2 (xem requirements.txt cho dashboard)
+RUN pip install --no-cache-dir "apache-airflow==${AIRFLOW_VERSION}" requests==2.32.5 mysql-connector-python==9.6.0

@@ -4,6 +4,7 @@ from pathlib import Path
 
 from airflow import DAG
 from airflow.operators.bash import BashOperator
+from airflow.utils.trigger_rule import TriggerRule
 
 # Thư mục dự án = hai cấp trên thư mục chứa DAG (<dự án>/airflow/dags/tomtom_dag.py).
 # Có thể ghi đè bằng biến môi trường, ví dụ trong docker-compose.
@@ -22,11 +23,13 @@ default_args = {
 }
 
 
-def run_script(task_id, script):
+def run_job(task_id, job, **kwargs):
+    """Mỗi task chạy một job của pipeline: python -m pipeline <job> (xem pipeline/__init__.py)."""
     return BashOperator(
         task_id=task_id,
-        bash_command=f"cd {PROJECT_DIR} && {PYTHON} {script}",
+        bash_command=f"cd {PROJECT_DIR} && {PYTHON} -m pipeline {job}",
         execution_timeout=timedelta(minutes=5),
+        **kwargs,
     )
 
 
@@ -41,11 +44,15 @@ with DAG(
 ) as dag:
 
     # Luồng tốc độ (fact_flow): chạy song song, độc lập
-    tomtom_flow = run_script("ingest_tomtom_flow", "ingest_tomtom_flow.py")
-    here_flow = run_script("ingest_here_flow", "ingest_here.py")
+    tomtom_flow = run_job("ingest_tomtom_flow", "tomtom-flow")
+    here_flow = run_job("ingest_here_flow", "here-flow")
 
     # Luồng sự cố: lấy dữ liệu thô rồi nạp vào star schema (fact_traffic)
-    tomtom_incidents = run_script("ingest_tomtom_incidents", "ingest_tomtom_incidents.py")
-    transform = run_script("transform_incidents", "transform_data.py")
-
+    tomtom_incidents = run_job("ingest_tomtom_incidents", "incidents")
+    transform = run_job("transform_incidents", "transform")
     tomtom_incidents >> transform
+
+    # Kiểm tra cuối: chạy cả khi task trước lỗi (all_done), báo đỏ nếu có tuyến lâu không có dữ liệu.
+    # Không thử lại: dữ liệu thiếu thì chạy lại ngay cũng không khác.
+    quality = run_job("check_data_quality", "quality", trigger_rule=TriggerRule.ALL_DONE, retries=0)
+    [tomtom_flow, here_flow, transform] >> quality

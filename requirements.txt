@@ -1,5 +1,9 @@
-streamlit>=1.67  # bản cũ hơn đặt sai vị trí tooltip của bản đồ (pydeck)
-pandas
-mysql-connector-python
-requests
-plotly
+# Thư viện cho dashboard (image Dockerfile) và khi chạy trên máy. Ghim đúng phiên bản đang chạy ổn để
+# build lại lúc nào cũng ra cùng một môi trường; nâng cấp thì sửa số ở đây, chạy pytest rồi build lại.
+streamlit==1.67.0  # bản cũ hơn 1.67 đặt sai vị trí tooltip của bản đồ (pydeck)
+pydeck==0.9.3
+pandas==3.1.1
+numpy==2.5.5
+plotly==7.2.0
+mysql-connector-python==26.10.0
+requests==2.34.2
