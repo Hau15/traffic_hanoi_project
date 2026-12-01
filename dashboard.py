@@ -125,12 +125,16 @@ def road_paths():
 INCIDENT_NEAR_M = 60  # sự cố cách đoạn đường đo không quá ngần này mét thì tính là "trên tuyến"
 
 
-def incidents_per_road(paths, inc):
-    """Đếm sự cố (theo điểm giữa) nằm trên từng tuyến, dựa vào khoảng cách tới đoạn đường đo."""
+def incidents_per_road(paths, inc, weights=None):
+    """Đếm sự cố (theo điểm giữa) nằm trên từng tuyến, dựa vào khoảng cách tới đoạn đường đo.
+
+    weights (tùy chọn): trọng số mỗi sự cố (vd. số lần đo có mặt); khi đó trả về tổng trọng số.
+    """
     if paths.empty or inc.empty:
         return pd.Series(dtype=int)
     kx, ky = 111_320 * math.cos(math.radians(HANOI_CENTER[0])), 110_540  # độ -> mét
     px_, py_ = inc["lon"].to_numpy() * kx, inc["lat"].to_numpy() * ky
+    w = np.ones(len(inc)) if weights is None else np.asarray(weights, dtype=float)
     counts = {}
     for road, group in paths.groupby("road_name"):
         segs = [np.hstack([a[:-1], a[1:]]) for a in map(np.asarray, group["path"]) if len(a) >= 2]
@@ -141,7 +145,8 @@ def incidents_per_road(paths, inc):
         t = ((px_[:, None] - x1) * dx + (py_[:, None] - y1) * dy) / np.maximum(dx * dx + dy * dy, 1e-9)
         t = t.clip(0, 1)
         dist = np.hypot(px_[:, None] - (x1 + t * dx), py_[:, None] - (y1 + t * dy)).min(axis=1)
-        counts[road] = int((dist <= INCIDENT_NEAR_M).sum())
+        near = dist <= INCIDENT_NEAR_M
+        counts[road] = int(near.sum()) if weights is None else float(w[near].sum())
     return pd.Series(counts)
 
 
@@ -218,6 +223,14 @@ def period_bounds(kind, day):
     return start, datetime(day.year + 1, 1, 1), f"năm {day.year}"
 
 
+# Mỗi tuyến một màu cố định, dễ phân biệt (dựa trên bảng màu Kelly, bỏ các cặp màu gần giống nhau);
+# bảng mặc định của Plotly chỉ 10 màu nên 17 tuyến sẽ bị trùng màu
+KELLY_COLORS = ["#BE0032", "#0067A5", "#008856", "#F38400", "#875692", "#882D17", "#8DB600", "#E68FAC",
+                "#17BECF", "#222222", "#848482", "#D62AD0", "#1A237E", "#C2B280", "#A1CAF1", "#F99379",
+                "#2B3D26", "#C9A400"]
+ROAD_COLORS = {road: KELLY_COLORS[i % len(KELLY_COLORS)] for i, road in enumerate(ALL_ROADS)}
+
+
 @st.cache_data(ttl=300)
 def load_hourly(start, end):
     """fact_flow gộp sẵn theo (tuyến, ngày, giờ) trong MySQL: cả năm cũng chỉ vài chục nghìn dòng.
@@ -238,6 +251,11 @@ def load_hourly(start, end):
         WHERE record_time >= %s AND record_time < %s AND free_flow_speed > 0
         GROUP BY road_name, DATE(record_time), HOUR(record_time)
     """, (start, end))
+    # Ép kiểu số rõ ràng: MySQL trả Decimal, và khi kỳ không có dòng nào pandas đoán sai kiểu cột
+    h["n"] = h["n"].astype(int)
+    num = ["ratio_sum", "speed_sum", "tpk_sum", "fpk_sum", "dpk_sum", "dpk_max"]
+    h[num] = h[num].astype(float)
+    h["hour"] = h["hour"].astype(int)
     h["day"] = pd.to_datetime(h["day"])
     h["weekend"] = h["day"].dt.day_of_week >= 5
     return h
@@ -245,13 +263,27 @@ def load_hourly(start, end):
 
 @st.cache_data(ttl=300)
 def load_period_incident_points(start, end):
-    """Mỗi sự cố (theo mã TomTom) ghi nhận trong kỳ một dòng, kèm vị trí và mức độ nặng nhất."""
+    """Mỗi sự cố (theo mã TomTom) ghi nhận trong kỳ một dòng: vị trí, mức độ nặng nhất, số lần đo có mặt.
+
+    TomTom đổi mã sự cố rất thường xuyên (một vụ ùn tắc kéo dài có thể mang nhiều mã), nên số mã khác nhau
+    bị thổi phồng; dùng n_batches để tính số sự cố trung bình có mặt cùng lúc.
+    """
     return query("""
-        SELECT f.incident_id, MAX(f.magnitude_of_delay) AS magnitude_of_delay, AVG(f.lat) AS lat, AVG(f.lon) AS lon
+        SELECT f.incident_id, MAX(f.magnitude_of_delay) AS magnitude_of_delay, AVG(f.lat) AS lat, AVG(f.lon) AS lon,
+               COUNT(DISTINCT t.record_time) AS n_batches
         FROM fact_traffic f JOIN dim_time t ON f.time_id = t.time_id
         WHERE t.record_time >= %s AND t.record_time < %s AND f.incident_id <> '' AND f.lat IS NOT NULL
         GROUP BY f.incident_id
     """, (start, end))
+
+
+@st.cache_data(ttl=300)
+def load_incident_batch_count(start, end):
+    """Số lần lấy dữ liệu sự cố trong kỳ (mỗi lần ~10 phút)."""
+    return int(query("""
+        SELECT COUNT(DISTINCT t.record_time) AS n FROM fact_traffic f JOIN dim_time t ON f.time_id = t.time_id
+        WHERE t.record_time >= %s AND t.record_time < %s AND f.incident_id <> ''
+    """, (start, end)).iloc[0]["n"])
 
 
 @st.cache_data(ttl=300)
@@ -312,7 +344,7 @@ def hours_text(hours):
 
 def with_km(h, lengths):
     """Gắn độ dài tuyến và đổi các tổng phút/km thành tổng phút."""
-    km = h["road_name"].map(lengths)
+    km = h["road_name"].map(lengths).astype(float)
     h = h[km.notna()].assign(km=km)
     return h.assign(travel_sum=h["tpk_sum"] * h["km"], normal_sum=h["fpk_sum"] * h["km"],
                     delay_sum=h["dpk_sum"] * h["km"], delay_max=h["dpk_max"] * h["km"])
@@ -334,6 +366,9 @@ def hourly_delay(h, min_days):
     return g["delay_sum"] / g["n"]
 
 
+TRAVEL_HOURS = range(6, 22)  # khung 6h–22h để chọn "giờ nên đi"
+
+
 def per_road_stats(h, min_days, incidents):
     g = h.groupby("road_name")
     out = pd.DataFrame({
@@ -353,11 +388,13 @@ def per_road_stats(h, min_days, incidents):
                                                    days=("day", "nunique")).reset_index()
     hourly = hourly[hourly["days"] >= min_days].assign(d=lambda x: x["delay_sum"] / x["n"])
     for col, pick in (("avoid", "idxmax"), ("best", "idxmin")):
-        sel = hourly.loc[getattr(hourly.groupby("road_name")["d"], pick)()].set_index("road_name") \
-            if len(hourly) else hourly
+        # Giờ nên đi chỉ xét giờ người ta thực sự đi lại (nửa đêm thì đường nào cũng vắng)
+        cand = hourly[hourly["hour"].isin(TRAVEL_HOURS)] if col == "best" else hourly
+        sel = cand.loc[getattr(cand.groupby("road_name")["d"], pick)()].set_index("road_name") \
+            if len(cand) else cand
         out[col] = [f"{hour_range(sel.at[r, 'hour'])} ({fmt_min(sel.at[r, 'd'], True)} phút)"
                     if r in sel.index else "—" for r in out.index]
-    out["incidents"] = out.index.map(incidents).fillna(0).astype(int) if len(incidents) else 0
+    out["incidents"] = out.index.map(incidents).fillna(0) if len(incidents) else 0.0
     return out.reset_index().sort_values("delay", ascending=False)
 
 
@@ -408,10 +445,28 @@ def line_series(h, kind, start, end, day_type, lengths):
     return break_gaps(g, step), step
 
 
-# Bản đồ nhiệt: hàng luôn là tuyến; luôn có đủ các kiểu cột. Kỳ đang chọn quá ngắn cho kiểu cột
-# (vd. xem 1 ngày mà muốn cột theo ngày) thì bản đồ nhiệt tự mở rộng tới kỳ tối thiểu dưới đây.
+# Bản đồ nhiệt: hàng luôn là tuyến, phạm vi luôn đúng kỳ đang chọn. Chỉ đưa ra các kiểu cột có nghĩa
+# với kỳ đó (vd. kỳ 1 tuần thì không chia cột theo tuần/tháng vì chỉ ra 1 cột).
 HEAT_COLUMNS = ["Giờ", "Ngày", "Tuần", "Tháng", "Thứ trong tuần"]
-HEAT_MIN_KIND = {"Giờ": "Ngày", "Ngày": "Tuần", "Tuần": "Tháng", "Tháng": "Năm", "Thứ trong tuần": "Tháng"}
+HEAT_MAX_DAY_COLUMNS = 62  # quá số ngày này thì cột theo ngày quá dày, không đọc được
+
+
+def heat_column_options(start, end):
+    """Các kiểu cột dùng được cho kỳ [start, end): mỗi kiểu phải cho ít nhất 2 cột và không trùng kiểu khác."""
+    n_days = (end - start).days
+    weeks = len(pd.date_range(start - timedelta(days=start.weekday()), end - timedelta(days=1), freq="7D"))
+    months = len(pd.date_range(start.replace(day=1), end - timedelta(days=1), freq="MS"))
+    options = ["Giờ"]
+    if 2 <= n_days <= HEAT_MAX_DAY_COLUMNS:
+        options.append("Ngày")
+    # Cột theo tuần/tháng chỉ có nghĩa khi kỳ dài hơn 1 tuần/1 tháng (tuần vắt qua 2 tháng không tính)
+    if n_days > 7 and weeks >= 2:
+        options.append("Tuần")
+    if n_days > 31 and months >= 2:
+        options.append("Tháng")
+    if n_days > 7:  # trong vòng 1 tuần thì cột theo thứ trùng với cột theo ngày
+        options.append("Thứ trong tuần")
+    return options
 # So sánh giữa các ngày/tuần/tháng chỉ công bằng khi cùng khung giờ trong ngày
 TIME_WINDOWS = {"Cả ngày": list(range(24)), "Cao điểm sáng (7–9h)": [7, 8],
                 "Cao điểm chiều (16–19h)": [16, 17, 18], "Thấp điểm ban ngày (10–15h)": list(range(10, 16))}
@@ -426,8 +481,6 @@ def heat_columns(h, column, start, end):
         return h["hour"], list(range(24)), [f"{x:02d}h" for x in range(24)]
     if column == "Ngày":
         days = pd.date_range(start, end - timedelta(days=1), freq="D")
-        if len(days) > 62:  # cả năm: 365 cột không đọc được, chỉ giữ các ngày có dữ liệu
-            days = pd.DatetimeIndex(sorted(h["day"].unique()))
         return h["day"], list(days), [f"{WEEKDAY_SHORT[d.day_of_week].replace('Thứ ', 'T').replace('Chủ nhật', 'CN')}"
                                       f"<br>{d:%d/%m}" for d in days]
     if column == "Tuần":
@@ -439,7 +492,7 @@ def heat_columns(h, column, start, end):
         labels = [f"{a:%d/%m}" if a == b else f"{a:%d/%m}–<br>{b:%d/%m}" for a, b in spans]
         return key, weeks, labels
     if column == "Tháng":
-        months = list(pd.date_range(start, end - timedelta(days=1), freq="MS"))
+        months = list(pd.date_range(pd.Timestamp(start).replace(day=1), end - timedelta(days=1), freq="MS"))
         return h["day"].dt.to_period("M").dt.to_timestamp(), months, [f"Th{m.month}" for m in months]
     return h["day"].dt.day_of_week, list(range(7)), WEEKDAY_SHORT  # Thứ trong tuần
 
@@ -489,19 +542,20 @@ def heatmap_figure(h, column, window, road_order, start, end):
 def tab_history():
     lo, hi = data_range()
     today, days_with_data = date.today(), data_days()
-    c1, c2, c3 = st.columns([3, 3, 3])
-    with c1:
-        choice = st.segmented_control("Thống kê theo", PERIOD_CHOICES, default="Ngày", key="period_kind") or "Ngày"
-    custom = choice == "Tùy chọn"
-    with c2:
+    # Một hàng điều khiển, mỗi ô vừa đủ rộng; ô không dùng được với kỳ đang chọn thì ẩn hẳn
+    row = st.container(horizontal=True, gap="large", vertical_alignment="bottom")
+    with row:
+        choice = st.segmented_control("Thống kê theo", PERIOD_CHOICES, default="Ngày", key="period_kind",
+                                      width="content") or "Ngày"
+        custom = choice == "Tùy chọn"
         if choice == "Ngày":
             day = st.date_input("Chọn ngày", value=hi, min_value=lo, max_value=today, format="DD/MM/YYYY",
-                                key="period_day", help=f"Có dữ liệu từ {lo:%d/%m/%Y} đến {hi:%d/%m/%Y}")
+                                key="period_day", width=190, help=f"Có dữ liệu từ {lo:%d/%m/%Y} đến {hi:%d/%m/%Y}")
             kind = "Ngày"
         elif custom:
             picked = st.date_input("Từ ngày – đến ngày", value=(max(lo, hi - timedelta(days=6)), hi),
                                    min_value=lo, max_value=today, format="DD/MM/YYYY", key="period_range",
-                                   help="Chọn ngày bắt đầu rồi ngày kết thúc trên lịch")
+                                   width=270, help="Chọn ngày bắt đầu rồi ngày kết thúc trên lịch")
             d_from, d_to = (picked[0], picked[-1]) if picked else (hi, hi)
             day, kind = d_from, effective_kind((d_to - d_from).days + 1)
         else:
@@ -509,15 +563,14 @@ def tab_history():
             opts = period_options(kind, lo, today, days_with_data)
             default = next((i for i, (_, text) in enumerate(opts) if "có dữ liệu" in text), 0)
             day = st.selectbox(f"Chọn {kind.lower()}", [d for d, _ in opts], index=default,
-                               format_func=dict(opts).get, key=f"period_pick_{kind}",
+                               format_func=dict(opts).get, key=f"period_pick_{kind}", width=360,
                                help="Mặc định là kỳ gần nhất có dữ liệu")
-    with c3:
-        day_type = st.segmented_control("Loại ngày", DAY_TYPES, default="Tất cả", key="period_day_type",
-                                        disabled=kind == "Ngày",
-                                        help="Giao thông ngày thường và cuối tuần khác nhau nhiều, "
-                                             "nên tách ra khi xem tuần/tháng/năm") or "Tất cả"
-    if kind == "Ngày":
         day_type = "Tất cả"
+        if kind != "Ngày":  # một ngày thì chỉ là ngày thường hoặc cuối tuần, không cần lọc
+            day_type = st.segmented_control("Loại ngày", DAY_TYPES, default="Tất cả", key="period_day_type",
+                                            width="content",
+                                            help="Giao thông ngày thường và cuối tuần khác nhau nhiều, "
+                                                 "nên tách ra khi xem tuần/tháng/năm") or "Tất cả"
     if custom:
         start = datetime.combine(d_from, datetime.min.time())
         end = datetime.combine(d_to, datetime.min.time()) + timedelta(days=1)
@@ -533,12 +586,20 @@ def tab_history():
     min_days = 1 if kind == "Ngày" else 2
     lengths = road_lengths()
 
-    h = with_km(by_day_type(load_hourly(start, end), day_type), lengths)
+    raw = load_hourly(start, end)
+    h = with_km(by_day_type(raw, day_type), lengths)
     cur = summarize(h)
     st.markdown(f"#### Thống kê {label}{suffix}")
     if cur is None:
-        st.info(f"Không có dữ liệu tốc độ trong {label}{suffix}. "
-                f"Dữ liệu hiện có từ {lo:%d/%m/%Y} đến {hi:%d/%m/%Y}.")
+        if len(raw):  # kỳ có dữ liệu, nhưng không có ngày nào thuộc loại ngày đang lọc
+            have = sorted(raw["day"].dt.date.unique())
+            st.info(f"Kỳ này chưa có dữ liệu vào {day_type.lower()}: các ngày có dữ liệu ("
+                    + ", ".join(f"{WEEKDAY_SHORT[d.weekday()].lower()} {d:%d/%m}" for d in have)
+                    + f") đều là {'cuối tuần' if day_type == 'Ngày thường' else 'ngày thường'}. "
+                      f"Hãy chọn loại ngày «Tất cả» hoặc một kỳ khác.")
+        else:
+            st.info(f"Không có dữ liệu tốc độ trong kỳ này. "
+                    f"Dữ liệu hiện có từ {lo:%d/%m/%Y} đến {hi:%d/%m/%Y}.")
         return
     prev_h = with_km(by_day_type(load_hourly(prev_start, prev_end), day_type), lengths)
 
@@ -547,29 +608,32 @@ def tab_history():
     if day_type != "Tất cả":
         slots = slots[(slots.day_of_week >= 5) == (day_type == "Cuối tuần")]
     coverage = cur["hours"] / max(len(slots), 1)
-    st.caption(f"Có dữ liệu {cur['hours']}/{len(slots)} giờ ({vn_num(coverage * 100, 0)}% thời gian của kỳ) · "
-               f"chỉ tính trong khung **{hours_text(h['hour'])}** · "
-               f"{vn_num(cur['n'], 0)} lần đo trên {h['road_name'].nunique()} tuyến")
-
     # So sánh công bằng: chỉ trên các khung giờ trong ngày có dữ liệu ở CẢ hai kỳ
     common = sorted(set(h["hour"]) & set(prev_h["hour"]))
     cur_c = summarize(h[h["hour"].isin(common)]) if common else None
     prev_c = summarize(prev_h[prev_h["hour"].isin(common)]) if common else None
     if prev_c:
-        st.caption(f"So sánh với {prev_label}{suffix} trên các khung giờ cả hai kỳ đều có dữ liệu: "
-                   f"{hours_text(common)}.")
+        compare = f"so với {prev_label}{suffix} trên khung {hours_text(common)} (khung cả hai kỳ đều có dữ liệu)"
     elif prev_h.empty:
-        st.caption(f"{prev_label[0].upper() + prev_label[1:]}{suffix} không có dữ liệu để so sánh.")
+        compare = f"{prev_label}{suffix} không có dữ liệu để so sánh"
     else:
-        st.caption(f"Không so sánh với {prev_label}: hai kỳ không có khung giờ nào cùng có dữ liệu "
-                   f"(kỳ này {hours_text(h['hour'])}, kỳ trước {hours_text(prev_h['hour'])}).")
-    if coverage < 0.5:
-        st.warning("Kỳ này có ít dữ liệu (máy thu thập không chạy liên tục), các con số chỉ mang tính tham khảo.")
+        compare = f"không so sánh được với {prev_label} (hai kỳ không có khung giờ nào cùng có dữ liệu)"
+    st.caption(f"Có dữ liệu {cur['hours']}/{len(slots)} giờ ({vn_num(coverage * 100, 0)}%), trong khung "
+               f"**{hours_text(h['hour'])}** · {compare}"
+               + (" · :orange[**ít dữ liệu, các con số chỉ mang tính tham khảo**]" if coverage < 0.5 else ""))
 
     inc_pts = load_period_incident_points(start, end)
     paths = road_paths()
-    inc_on_road = incidents_per_road(paths, inc_pts)
-    serious_on_road = incidents_per_road(paths, inc_pts[inc_pts["magnitude_of_delay"] == 3])
+    # TomTom đổi mã sự cố liên tục nên không đếm số mã: tính số sự cố TRUNG BÌNH CÓ MẶT CÙNG LÚC
+    # = tổng (số lần đo mỗi sự cố có mặt) / số lần đo trong kỳ
+    n_batches = load_incident_batch_count(start, end)
+    if len(inc_pts) and n_batches:
+        serious = inc_pts[inc_pts["magnitude_of_delay"] == 3]
+        inc_on_road = incidents_per_road(paths, inc_pts, inc_pts["n_batches"]) / n_batches
+        serious_on_road = incidents_per_road(paths, serious, serious["n_batches"]) / n_batches
+        city_avg = inc_pts["n_batches"].sum() / n_batches
+    else:
+        inc_on_road = serious_on_road = pd.Series(dtype=float)
     roads = per_road_stats(h, min_days, inc_on_road)
     worst = roads.iloc[0]
     by_hour = hourly_delay(h, min_days)
@@ -589,19 +653,27 @@ def tab_history():
     m3.metric(f"Tuyến tệ nhất: {worst['road_name']}", f"+{fmt_min(worst['delay'])} phút",
               f"đi TB {fmt_min(worst['travel'])} phút / {vn_num(worst['km'])} km", delta_color="off", delta_arrow="off",
               help="Tuyến có số phút chậm thêm trung bình cao nhất trong kỳ")
-    m4.metric("Sự cố trên các tuyến theo dõi", vn_num(int(inc_on_road.sum()), 0) if len(inc_pts) else "—",
-              help=f"Số sự cố khác nhau TomTom ghi nhận trong kỳ (mọi loại ngày) nằm trên đoạn đo của các tuyến, "
-                   f"trong đó {int(serious_on_road.sum())} sự cố nghiêm trọng. Toàn Hà Nội: {vn_num(len(inc_pts), 0)} "
-                   f"sự cố. Dữ liệu sự cố trước 29/11/2026 không có mã nên không đếm được.")
+    if len(inc_on_road):
+        m4.metric("Sự cố cùng lúc trên các tuyến (TB)", vn_num(inc_on_road.sum()),
+                  f"{vn_num(serious_on_road.sum())} nghiêm trọng", delta_color="off", delta_arrow="off",
+                  help=f"Trung bình mỗi lần đo (10 phút) có bao nhiêu sự cố TomTom nằm trên đoạn đo của các tuyến "
+                       f"(mọi loại ngày). Toàn Hà Nội: trung bình {vn_num(city_avg, 0)} sự cố cùng lúc. Không đếm "
+                       f"số mã sự cố vì TomTom đổi mã liên tục (một vụ ùn tắc có thể mang nhiều mã). Dữ liệu sự cố "
+                       f"trước 29/11/2026 không có mã nên không tính.")
+    else:
+        m4.metric("Sự cố cùng lúc trên các tuyến (TB)", "—",
+                  help="Kỳ này không có dữ liệu sự cố (dữ liệu trước 29/11/2026 không có mã nên không tính)")
 
     # ---- Diễn biến (biểu đồ đường)
     st.markdown("##### Diễn biến theo thời gian")
     c1, c2 = st.columns([1, 3])
     metric = c1.radio("Chỉ số", LINE_METRICS, key="history_metric")
     # Không đặt key: đổi kỳ thì danh sách tuyến và lựa chọn mặc định được tính lại theo kỳ mới
-    picked = c2.multiselect("Tuyến đường", sorted(h["road_name"].unique()),
-                            default=roads["road_name"].head(5).tolist(),
-                            help="Mặc định chọn 5 tuyến chậm thêm nhiều nhất trong kỳ")
+    # Mặc định chọn tất cả, xếp theo mức chậm thêm (tuyến tệ nhất đứng đầu, màu nổi bật nhất)
+    all_roads = roads["road_name"].tolist()
+    picked = c2.multiselect("Tuyến đường", all_roads, default=all_roads,
+                            help="Mặc định chọn tất cả các tuyến, xếp từ tuyến chậm thêm nhiều nhất. Bấm × để bỏ "
+                                 "bớt tuyến; rê chuột lên biểu đồ để xem từng đường")
     series, step = line_series(h, kind, start, end, day_type, lengths)
     unit = {"% tốc độ bình thường": "%", "Tốc độ (km/h)": " km/h"}.get(metric, " phút")
     fig = go.Figure()
@@ -609,6 +681,7 @@ def tab_history():
         d = series[series["road_name"] == road]
         fig.add_trace(go.Scatter(
             x=d["t"], y=d[metric], name=road, mode="lines+markers", marker=dict(size=3), connectgaps=False,
+            line=dict(color=ROAD_COLORS.get(road)),
             hovertemplate=f"<b>{road}</b><br>%{{x|%H:%M %d/%m}}: %{{y:.1f}}{unit}<extra></extra>"))
     # Trung bình các tuyến tại mỗi thời điểm (bỏ các điểm trống chèn để ngắt đường)
     avg = series[series["n"] > 0].groupby("t")[metric].mean().reset_index().assign(road_name="_")
@@ -634,35 +707,31 @@ def tab_history():
     # ---- Bản đồ nhiệt: hàng = tuyến, cột = giờ / ngày / tuần / tháng / thứ trong tuần
     st.markdown("##### Bản đồ nhiệt: số phút chậm thêm của từng tuyến")
     c1, c2 = st.columns([3, 2])
-    column = c1.segmented_control(
-        "Cột của bản đồ nhiệt", HEAT_COLUMNS, default=HEAT_COLUMNS[0], key="heat_col",
-        help="Nếu kỳ đang chọn quá ngắn cho kiểu cột (vd. 1 ngày mà chọn cột theo ngày), bản đồ nhiệt tự dùng kỳ "
-             "rộng hơn chứa ngày đã chọn: cột Ngày → tuần, cột Tuần/Thứ → tháng, cột Tháng → năm"
-    ) or HEAT_COLUMNS[0]
-    # Mặc định cao điểm chiều: so các ngày/tuần trên cùng khung giờ người đi đường quan tâm nhất
-    window = c2.selectbox(
-        "Khung giờ so sánh", list(TIME_WINDOWS), index=2, key="heat_window", disabled=column == "Giờ",
-        help="Chỉ dùng khi cột là ngày/tuần/tháng/thứ (cột giờ thì mỗi cột đã là một giờ): chỉ tính các lần đo "
-             "trong khung giờ này để so sánh công bằng (ngày chỉ đo buổi tối sẽ trông 'thông thoáng' hơn ngày đo "
-             "cả giờ tan tầm)")
-    if column == "Giờ":
-        window = "Cả ngày"
-    # Phạm vi của bản đồ nhiệt: kỳ đang chọn, hoặc kỳ rộng hơn nếu kiểu cột cần
-    heat_kind = kind if custom or PERIOD_KINDS.index(kind) >= PERIOD_KINDS.index(HEAT_MIN_KIND[column]) \
-        else HEAT_MIN_KIND[column]
-    if heat_kind == kind:
-        hh, h_start, h_end, h_label = h, start, end, None
+    options = heat_column_options(start, end)
+    if len(options) == 1:
+        column = options[0]
+        c1.markdown(f"Chia cột theo: **{column.lower()}** (0h – 23h)")
+        c1.caption("Muốn chia theo ngày/tuần/tháng, hãy chọn kỳ dài hơn ở đầu trang.")
     else:
-        h_start, h_end, h_label = period_bounds(heat_kind, day)
-        hh = with_km(by_day_type(load_hourly(h_start, h_end), day_type), lengths)
-    order = list(roads["road_name"]) + sorted(set(hh["road_name"]) - set(roads["road_name"]))
-    if h_label:
-        st.caption(f"Bản đồ nhiệt đang dùng **{h_label}**{suffix} (rộng hơn kỳ đang chọn) để có đủ cột theo "
-                   f"{column.lower()}.")
-    if column != "Giờ" and not hh["hour"].isin(TIME_WINDOWS[window]).any():
+        # Key theo bộ lựa chọn: đổi kỳ làm đổi danh sách thì không giữ lựa chọn không còn hợp lệ
+        column = c1.segmented_control(
+            "Chia cột theo", options, default=options[0], key="heat_col_" + "|".join(options),
+            help=f"Bản đồ nhiệt luôn dùng đúng {label}{suffix}. Chỉ hiện các kiểu chia cột cho ra từ 2 cột trở "
+                 f"lên với kỳ này; muốn kiểu khác (vd. theo tuần, theo tháng) hãy chọn kỳ dài hơn ở đầu trang."
+        ) or options[0]
+    # Cột giờ thì mỗi cột đã là một giờ, không cần chọn khung giờ (ẩn hẳn thay vì để mờ).
+    # Mặc định cao điểm chiều: so các ngày/tuần trên cùng khung giờ người đi đường quan tâm nhất
+    window = "Cả ngày"
+    if column != "Giờ":
+        window = c2.selectbox(
+            "Khung giờ so sánh", list(TIME_WINDOWS), index=2, key="heat_window",
+            help="Chỉ tính các lần đo trong khung giờ này để so sánh công bằng (ngày chỉ đo buổi tối sẽ trông "
+                 "'thông thoáng' hơn ngày đo cả giờ tan tầm)")
+    order = list(roads["road_name"]) + sorted(set(h["road_name"]) - set(roads["road_name"]))
+    if column != "Giờ" and not h["hour"].isin(TIME_WINDOWS[window]).any():
         st.info(f"Chưa có lần đo nào trong khung {window.lower()} "
-                f"(dữ liệu hiện chỉ có trong khung {hours_text(hh['hour'])}). Hãy chọn khung giờ khác.")
-    fig, n_low = heatmap_figure(hh, column, window, order, h_start, h_end)
+                f"(dữ liệu kỳ này chỉ có trong khung {hours_text(h['hour'])}). Hãy chọn khung giờ khác.")
+    fig, n_low = heatmap_figure(h, column, window, order, start, end)
     st.plotly_chart(fig, width="stretch")
     notes = ["Xám nhạt = không có dữ liệu."]
     if column != "Giờ":
@@ -674,36 +743,37 @@ def tab_history():
     # ---- Bảng từng tuyến
     table = roads.assign(
         km_text=roads["km"].map(lambda x: vn_num(x)),
-        travel_text=roads["travel"].map(fmt_min), normal_text=roads["normal"].map(fmt_min),
-        delay_text=roads["delay"].map(lambda x: fmt_min(x, True)),
-        max_text=roads["delay_max"].map(lambda x: fmt_min(x, True)),
+        travel_text=[f"{fmt_min(t)} (vắng {fmt_min(n)})" for t, n in zip(roads["travel"], roads["normal"])],
+        delay_text=[f"{fmt_min(d, True)} (tệ nhất {fmt_min(m, True)})"
+                    for d, m in zip(roads["delay"], roads["delay_max"])],
         jam_text=[f"{j}/{t} giờ" for j, t in zip(roads["jam_hours"], roads["hours"])],
+        inc_text=roads["incidents"].map(lambda x: vn_num(x) if len(inc_on_road) else "—"),
     )
     st.dataframe(
-        table[["road_name", "km_text", "travel_text", "normal_text", "delay_text", "max_text",
-               "avoid", "best", "jam_text", "incidents", "n"]],
-        hide_index=True, width="stretch",
+        table[["road_name", "km_text", "travel_text", "delay_text", "avoid", "best", "jam_text", "inc_text"]],
+        hide_index=True, width="stretch", height=35 * (len(table) + 1) + 3,  # đủ mọi tuyến, không cuộn trong bảng
         column_config={
             "road_name": "Tuyến đường",
             "km_text": st.column_config.TextColumn("Dài (km)", help="Độ dài đoạn đường mà API đo"),
-            "travel_text": st.column_config.TextColumn("Đi mất TB (phút)"),
-            "normal_text": st.column_config.TextColumn("Lúc vắng (phút)", help="Thời gian đi khi đường vắng"),
-            "delay_text": st.column_config.TextColumn("Chậm thêm TB (phút)"),
-            "max_text": st.column_config.TextColumn("Chậm thêm lớn nhất (phút)",
-                                                    help="Lần đo tệ nhất trong kỳ"),
+            "travel_text": st.column_config.TextColumn(
+                "Đi mất TB (phút)", help="Thời gian đi hết đoạn đo, trong ngoặc là lúc đường vắng"),
+            "delay_text": st.column_config.TextColumn(
+                "Chậm thêm TB (phút)", help="Số phút mất thêm so với lúc đường vắng, trong ngoặc là lần đo tệ nhất"),
             "avoid": st.column_config.TextColumn(
                 "Giờ nên tránh", help="Khung giờ chậm thêm nhiều nhất"
                                       + ("" if kind == "Ngày" else ", chỉ xét khung giờ có dữ liệu ở ít nhất 2 ngày")),
-            "best": st.column_config.TextColumn("Giờ nên đi", help="Khung giờ chậm thêm ít nhất, trong các giờ có dữ liệu"),
+            "best": st.column_config.TextColumn(
+                "Giờ nên đi", help=f"Khung giờ chậm thêm ít nhất trong {TRAVEL_HOURS.start}h–{TRAVEL_HOURS.stop}h "
+                                   "(không tính đêm khuya), trong các giờ có dữ liệu"),
             "jam_text": st.column_config.TextColumn(
                 "Giờ ùn tắc", help="Số giờ có tốc độ trung bình dưới 50% bình thường / số giờ có dữ liệu"),
-            "incidents": st.column_config.NumberColumn("Sự cố trên tuyến", format="%d",
-                                                       help="Số sự cố khác nhau ghi nhận trong kỳ trên đoạn đo"),
-            "n": st.column_config.NumberColumn("Số lần đo", format="%d"),
+            "inc_text": st.column_config.TextColumn(
+                "Sự cố cùng lúc (TB)", help="Trung bình mỗi lần đo có bao nhiêu sự cố trên đoạn đo của tuyến"),
         },
     )
-    st.caption(LENGTH_NOTE + " Giờ nên đi/nên tránh chỉ xét trong các khung giờ có dữ liệu "
-               f"({hours_text(h['hour'])}).")
+    st.caption(LENGTH_NOTE + f" Giờ nên đi/nên tránh chỉ xét các khung giờ có dữ liệu ({hours_text(h['hour'])}); "
+               f"giờ nên đi chỉ xét {TRAVEL_HOURS.start}h–{TRAVEL_HOURS.stop}h. "
+               f"Tổng {vn_num(cur['n'], 0)} lần đo trên {h['road_name'].nunique()} tuyến.")
     if start < HERE_FIXED_AT:
         st.caption("Lưu ý: số liệu các tuyến nguồn HERE trước 19:17 ngày 30/11/2026 đo trên đoạn đường chưa đúng "
                    "(xem README), nên so sánh các tuyến này qua các kỳ cần thận trọng.")
