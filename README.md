@@ -53,13 +53,18 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 
 ```text
 .
-├── airflow/
-│   └── dags/
-│       └── tomtom_dag.py          # DAG lên lịch toàn bộ pipeline
+├── airflow/dags/tomtom_dag.py     # DAG lên lịch toàn bộ pipeline (mỗi task = một job bên dưới)
 ├── config.py                      # Đọc .env, cấu hình DB dùng chung, che key trong log
-├── roads.py                       # Danh sách tuyến đường + tọa độ (dùng chung)
-├── db_schema.py                   # Tự tạo bảng road_geometry, cột lat/lon cho sự cố
-├── .env.example                   # Mẫu file .env (sao chép thành .env)
+├── roads.py                       # Danh sách tuyến đường + tọa độ (nguồn DUY NHẤT, dùng chung)
+├── pipeline/                      # Thu thập + biến đổi dữ liệu: python -m pipeline <job>
+│   ├── sources/                   #   mỗi API một adapter: tomtom.py, here.py (base.py: giao diện chung)
+│   ├── models.py                  #   FlowReading, Incident: dữ liệu đã chuẩn hóa
+│   ├── ingest.py                  #   một vòng lặp thu thập dùng chung, quy tắc xử lý lỗi
+│   ├── repository.py, db.py       #   mọi câu SQL của pipeline; kết nối, tạo/bổ sung schema
+│   ├── transform.py               #   nạp sự cố mới vào Star Schema (tăng dần)
+│   ├── quality.py                 #   báo lỗi khi có tuyến lâu không có dữ liệu
+│   ├── rename.py                  #   đổi tên tuyến mà giữ nguyên lịch sử
+│   └── log.py                     #   logging, che API key trong mọi dòng log
 ├── app.py                         # Điểm vào dashboard: streamlit run app.py
 ├── analytics/                     # Tính toán thuần (pandas), không phụ thuộc Streamlit/MySQL
 │   ├── periods.py                 #   kỳ ngày/tuần/tháng/năm/tùy chọn, kỳ trước, độ phủ
@@ -71,22 +76,20 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 │   ├── charts.py                  #   dựng biểu đồ Plotly
 │   ├── format.py, theme.py        #   định dạng số/giờ kiểu Việt Nam, màu sắc
 │   └── tabs/                      #   overview, history, traffic_map, incidents: mỗi tab một file
-├── tests/                         # pytest cho analytics/ và format (không cần MySQL)
-├── requirements-dev.txt           # Thư viện để chạy test
+├── tests/                         # pytest (không cần MySQL hay API key)
+├── .github/workflows/ci.yml       # GitHub Actions: ruff + pytest mỗi lần push
 ├── db/init.sql                    # Tạo toàn bộ bảng khi MySQL khởi động lần đầu
 ├── docker-compose.yml             # MySQL + dashboard + Airflow
-├── Dockerfile                     # Image chạy dashboard
-├── Dockerfile.airflow             # Image Airflow + thư viện của các script
-├── requirements.txt               # Thư viện Python
-├── ingest_tomtom_flow.py          # Thu thập tốc độ từ TomTom Flow API
-├── ingest_tomtom_incidents.py     # Thu thập sự cố từ TomTom Incident API
-├── ingest_here.py                 # Thu thập tốc độ từ HERE Traffic API
-└── transform_data.py              # Nạp dữ liệu sự cố vào Star Schema
+├── Dockerfile, Dockerfile.airflow # Image dashboard; image Airflow + thư viện của pipeline
+├── requirements.txt               # Thư viện (ghim phiên bản)
+├── requirements-dev.txt           # + pytest, ruff
+├── ruff.toml, pytest.ini          # Cấu hình kiểm tra code và test
+└── .env.example                   # Mẫu file .env (sao chép thành .env)
 ```
 
 ## Luồng hoạt động
 
-Sơ đồ dưới đây thể hiện luồng dữ liệu ở mức tổng quan. Mỗi 10 phút, Airflow chạy song song hai tác vụ thu thập tốc độ (TomTom, HERE) và luồng sự cố; trong luồng sự cố, `transform_data.py` chỉ chạy sau khi `ingest_tomtom_incidents.py` thành công.
+Sơ đồ dưới đây thể hiện luồng dữ liệu ở mức tổng quan. Mỗi 10 phút, Airflow chạy song song hai tác vụ thu thập tốc độ (TomTom, HERE) và luồng sự cố; trong luồng sự cố, bước transform chỉ chạy sau khi lấy sự cố thành công. Cuối cùng là bước kiểm tra chất lượng dữ liệu.
 
 ```mermaid
 flowchart LR
@@ -101,9 +104,9 @@ flowchart LR
     end
 
     subgraph Ingestion["Thu thập dữ liệu"]
-        FlowScript["ingest_tomtom_flow.py"]
-        IncidentScript["ingest_tomtom_incidents.py"]
-        HereScript["ingest_here.py"]
+        FlowScript["pipeline tomtom-flow"]
+        IncidentScript["pipeline incidents"]
+        HereScript["pipeline here-flow"]
     end
 
     subgraph Storage["Lưu trữ MySQL 8.0"]
@@ -113,7 +116,7 @@ flowchart LR
         TrafficFact[("fact_traffic")]
     end
 
-    Transform["transform_data.py"]
+    Transform["pipeline transform"]
     Dashboard["app.py (dashboard/, analytics/)<br/>Streamlit + Pandas + Plotly"]
     User["Người dùng"]
 
@@ -138,14 +141,15 @@ flowchart LR
 
 **Tóm tắt các bước xử lý:**
 
-1. Các script gọi API TomTom/HERE và lấy dữ liệu giao thông theo tọa độ hoặc vùng đã cấu hình.
+1. Các job trong `pipeline/` gọi API TomTom/HERE qua các adapter trong `pipeline/sources/` và lấy dữ liệu giao thông theo tọa độ hoặc vùng đã cấu hình.
 2. Dữ liệu luồng giao thông được ghi vào `fact_flow`; dữ liệu sự cố ban đầu được ghi vào `traffic_incidents`.
-3. `transform_data.py` lấy các dòng sự cố thô **mới** (sau mốc lưu trong `etl_state`), nạp chiều thời gian và địa điểm, rồi ghi các bản ghi phân tích vào `fact_traffic`.
-4. Dashboard (`app.py`) truy vấn MySQL qua `dashboard/data.py`, tính toán bằng `analytics/`, hiển thị chỉ số hiện tại, biểu đồ lịch sử và danh sách sự cố; giao diện tự làm mới khoảng mỗi 60 giây.
+3. `pipeline/transform.py` lấy các dòng sự cố thô **mới** (sau mốc lưu trong `etl_state`), nạp chiều thời gian và địa điểm, rồi ghi các bản ghi phân tích vào `fact_traffic`.
+4. `pipeline/quality.py` báo lỗi (task đỏ trong Airflow) nếu có tuyến quá 30 phút không có dữ liệu mới.
+5. Dashboard (`app.py`) truy vấn MySQL qua `dashboard/data.py`, tính toán bằng `analytics/`, hiển thị chỉ số hiện tại, biểu đồ lịch sử và danh sách sự cố; giao diện tự làm mới khoảng mỗi 60 giây.
 
 ## Yêu cầu
 
-- Python 3.9 trở lên (khuyến nghị).
+- Python 3.12 (giống image Docker; thư viện đã ghim phiên bản trong `requirements.txt`).
 - Docker và Docker Compose plugin.
 - Tài khoản/API key hợp lệ cho TomTom và HERE nếu muốn chạy các tác vụ tương ứng.
 - Airflow chỉ cần thiết nếu muốn chạy lịch tự động.
@@ -193,7 +197,7 @@ docker compose up -d --build
 
 Thông tin kết nối được đọc từ các biến `DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` trong `.env` (mặc định `localhost`, `root`/`root`, `traffic_db`). Tất cả script dùng chung cấu hình này qua `config.py`.
 
-Khi chạy bằng Compose, MySQL tự tạo toàn bộ bảng từ `db/init.sql` ở lần khởi động đầu tiên (volume trống). File này được sinh từ database đang chạy (`SHOW CREATE TABLE`). Các script cũng tự tạo/bổ sung `road_geometry`, `etl_state` và cột `lat`/`lon` nếu còn thiếu (`db_schema.py`, `transform_data.py`).
+Khi chạy bằng Compose, MySQL tự tạo toàn bộ bảng từ `db/init.sql` ở lần khởi động đầu tiên (volume trống). File này được sinh từ database đang chạy (`SHOW CREATE TABLE`). Pipeline cũng tự tạo/bổ sung `traffic_incidents`, `road_geometry`, `etl_state` và cột `lat`/`lon` nếu còn thiếu (`pipeline/db.py`).
 
 Với MySQL có sẵn ngoài Compose, tạo bảng bằng:
 
@@ -205,8 +209,9 @@ mysql -uroot -p traffic_db < db/init.sql
 
 Các script cần API key tương ứng:
 
-- `ingest_tomtom_flow.py`, `ingest_tomtom_incidents.py`: `TOMTOM_API_KEY` (TomTom Traffic API).
-- `ingest_here.py`: `HERE_API_KEY` (HERE Traffic API v7).
+- `tomtom-flow`, `incidents`: `TOMTOM_API_KEY` (TomTom Traffic API).
+- `here-flow`: `HERE_API_KEY` (HERE Traffic API v7).
+- `transform`, `quality`, `rename-road` không cần key.
 
 Sao chép file mẫu rồi điền key thật:
 
@@ -233,28 +238,20 @@ DB_NAME=traffic_db
 
 Đảm bảo MySQL đang chạy, schema đã được tạo, thông tin kết nối và API key đã được cấu hình.
 
-Thu thập tốc độ từ TomTom:
+Mỗi bước của pipeline là một job, chạy từ thư mục dự án:
 
 ```bash
-python ingest_tomtom_flow.py
+python -m pipeline tomtom-flow   # tốc độ 12 tuyến từ TomTom
+python -m pipeline here-flow     # tốc độ 5 tuyến từ HERE
+python -m pipeline incidents     # sự cố toàn Hà Nội từ TomTom
+python -m pipeline transform     # nạp sự cố mới vào Star Schema
+python -m pipeline quality       # kiểm tra tuyến nào lâu không có dữ liệu
 ```
 
-Thu thập sự cố từ TomTom:
+Đổi tên một tuyến mà không tách lịch sử: sửa tên trong `roads.py`, rồi chạy
 
 ```bash
-python ingest_tomtom_incidents.py
-```
-
-Thu thập luồng giao thông từ HERE:
-
-```bash
-python ingest_here.py
-```
-
-Chuyển dữ liệu sự cố sang Star Schema:
-
-```bash
-python transform_data.py
+python -m pipeline rename-road "Tên cũ" "Tên mới"
 ```
 
 Chạy dashboard:
@@ -265,29 +262,32 @@ streamlit run app.py
 
 Sau đó mở địa chỉ Streamlit hiển thị trong terminal (thường là `http://localhost:8501`). Dashboard tự tải lại sau khoảng 60 giây.
 
-Cách đơn giản nhất là chạy cả hệ thống bằng `docker compose up -d` (xem [Cài đặt](#cài-đặt)); các lệnh trên dùng khi muốn chạy từng script trên máy (MySQL ở `localhost:3306`).
+Cách đơn giản nhất là chạy cả hệ thống bằng `docker compose up -d` (xem [Cài đặt](#cài-đặt)); các lệnh trên dùng khi muốn chạy từng bước trên máy (MySQL ở `localhost:3306`).
 
 ### Thứ tự dữ liệu gợi ý
 
-1. Chạy `ingest_tomtom_incidents.py` để tạo bảng `traffic_incidents` (hoặc tạo bảng bằng schema bên trên) và thu thập sự cố.
-2. Chạy `transform_data.py` để nạp các bảng `dim_time`, `dim_location` và `fact_traffic`.
-3. Chạy `ingest_tomtom_flow.py` và/hoặc `ingest_here.py` để ghi dữ liệu vào `fact_flow`.
+1. `python -m pipeline incidents` để thu thập sự cố (tự tạo bảng `traffic_incidents` nếu chưa có).
+2. `python -m pipeline transform` để nạp các bảng `dim_time`, `dim_location` và `fact_traffic`.
+3. `python -m pipeline tomtom-flow` và/hoặc `here-flow` để ghi dữ liệu vào `fact_flow`.
 4. Chạy `streamlit run app.py` để xem dashboard.
 
 Dashboard cần có dữ liệu trong `fact_flow` và các bảng Star Schema. Nếu chưa có dữ liệu, một số phần có thể hiển thị trống.
 
 ## Kiểm thử
 
-Phần tính toán của dashboard (`analytics/`) và phần định dạng (`dashboard/format.py`) có unit test, chạy không cần MySQL:
+Unit test cho phần tính toán của dashboard (`analytics/`, `dashboard/format.py`) và pipeline (đọc phản hồi API mẫu, vòng lặp thu thập với nguồn giả, kiểm tra chất lượng, che key trong log). Không cần MySQL hay API key:
 
 ```bash
 pip install -r requirements-dev.txt
+ruff check .   # kiểm tra code
 pytest
 ```
 
-Hoặc chạy ngay trong container dashboard: `docker compose exec dashboard sh -c "pip install -q pytest && pytest"`.
+GitHub Actions (`.github/workflows/ci.yml`) chạy hai lệnh trên mỗi lần push.
 
-Quy ước khi sửa dashboard:
+Quy ước khi sửa code:
+
+- Thêm nguồn dữ liệu tốc độ mới: viết một lớp trong `pipeline/sources/` có `name`, `roads` và `fetch(road_name) -> FlowReading` (xem `base.py`), rồi thêm một job trong `pipeline/__main__.py` và một task trong DAG. Vòng lặp, xử lý lỗi và ghi DB dùng lại `pipeline/ingest.py`.
 
 - Câu SQL mới đặt trong `dashboard/data.py`; công thức, cách xếp hạng, cách gộp dữ liệu đặt trong `analytics/` (không import `streamlit`), kèm test trong `tests/`.
 - File trong `dashboard/tabs/` chỉ ghép dữ liệu, tính toán và hiển thị.
@@ -298,16 +298,17 @@ Quy ước khi sửa dashboard:
 DAG `hanoi_traffic_master_pipeline` được định nghĩa trong `airflow/dags/tomtom_dag.py`, chạy 10 phút một lần (tối đa một lượt chạy cùng lúc):
 
 ```text
-ingest_tomtom_flow        (song song)
-ingest_here_flow          (song song)
-ingest_tomtom_incidents ──► transform_incidents
+ingest_tomtom_flow        ─────────────────────────┐
+ingest_here_flow          ─────────────────────────┼──► check_data_quality
+ingest_tomtom_incidents ──► transform_incidents ───┘
 ```
 
-- Khi chạy bằng Compose, task chạy script trong `/opt/project` (thư mục dự án gắn vào container, chỉ đọc) bằng Python của image Airflow. Khi chạy Airflow trên máy, task dùng Python trong `venv/` của dự án. Có thể ghi đè bằng biến `TRAFFIC_PROJECT_DIR` và `TRAFFIC_PYTHON`.
+- Mỗi task chạy `python -m pipeline <job>`. Khi chạy bằng Compose, task chạy code trong `/opt/project` (thư mục dự án gắn vào container, chỉ đọc) bằng Python của image Airflow. Khi chạy Airflow trên máy, task dùng Python trong `venv/` của dự án. Có thể ghi đè bằng biến `TRAFFIC_PROJECT_DIR` và `TRAFFIC_PYTHON`.
 - Mỗi task có giới hạn 5 phút.
-- Script báo lỗi (exit code 1) khi gặp lỗi DB, khi API sự cố lỗi, hoặc khi **tất cả** các điểm thu thập tốc độ đều lỗi (ví dụ key hết hạn). Lỗi lẻ tẻ ở một vài điểm chỉ được ghi cảnh báo. Task lỗi được Airflow chạy lại 1 lần sau 5 phút.
+- Job báo lỗi (exit code 1) khi gặp lỗi DB, khi API sự cố lỗi, hoặc khi **không tuyến nào** lấy được tốc độ (ví dụ key hết hạn). Lỗi lẻ tẻ ở một vài tuyến chỉ được ghi cảnh báo. Task lỗi được Airflow chạy lại 1 lần sau 5 phút.
+- `check_data_quality` chạy cả khi task trước lỗi, và báo đỏ khi có tuyến (trong `roads.py`) **quá 30 phút** không có dữ liệu mới hoặc chưa từng có dữ liệu. Một lần lỗi lẻ do mạng không làm task này đỏ.
 - API key trong thông báo lỗi được thay bằng `***` trước khi ghi vào log.
-- `transform_data.py` chạy tăng dần: chỉ xử lý các dòng `traffic_incidents` có `id` lớn hơn mốc trong bảng `etl_state`; việc nạp dữ liệu và cập nhật mốc nằm trong cùng một transaction.
+- `transform` chạy tăng dần: chỉ xử lý các dòng `traffic_incidents` có `id` lớn hơn mốc trong bảng `etl_state`; việc nạp dữ liệu và cập nhật mốc nằm trong cùng một transaction.
 
 Chạy Airflow trên máy (không dùng Docker), chỉ nên chọn một trong hai cách để tránh thu thập trùng:
 
@@ -331,8 +332,8 @@ curl -u admin:$AIRFLOW_ADMIN_PASSWORD -X POST -H 'Content-Type: application/json
 | `dim_time` | Chiều thời gian dùng để phân tích sự cố. |
 | `dim_location` | Chiều tuyến đường/vị trí dùng để phân tích sự cố. |
 | `fact_traffic` | Bảng sự kiện giao thông được tạo từ dữ liệu sự cố và các bảng chiều (có `lat`/`lon` điểm giữa sự cố). |
-| `road_geometry` | Hình dạng mới nhất của đoạn đường mà API dùng để đo tốc độ, dùng để vẽ tuyến trên bản đồ. Tự tạo khi chạy script. |
-| `etl_state` | Mốc `id` cuối cùng của `traffic_incidents` đã được `transform_data.py` nạp vào Star Schema. |
+| `road_geometry` | Hình dạng mới nhất của đoạn đường mà API dùng để đo tốc độ, dùng để vẽ tuyến trên bản đồ. Tự tạo khi chạy pipeline. |
+| `etl_state` | Mốc `id` cuối cùng của `traffic_incidents` đã được `pipeline transform` nạp vào Star Schema. |
 
 ## Khắc phục sự cố
 
@@ -341,6 +342,7 @@ curl -u admin:$AIRFLOW_ADMIN_PASSWORD -X POST -H 'Content-Type: application/json
 - **`Thiếu biến môi trường ...`:** chưa có file `.env` hoặc thiếu key trong đó; xem phần [Cấu hình API](#cấu-hình-api).
 - **API trả lỗi hoặc không có dữ liệu:** kiểm tra API key, quyền sử dụng dịch vụ, giới hạn request, tham số tọa độ và kết nối Internet. Lỗi `401 Unauthorized` nghĩa là key sai hoặc đã bị thu hồi.
 - **Dashboard báo lỗi bảng/cột:** xác nhận schema khớp với các truy vấn trong `dashboard/data.py`, và đã chạy các bước ingest/transform cần thiết.
+- **Task `check_data_quality` đỏ:** mở log của task để xem tuyến nào thiếu dữ liệu. Nếu một tuyến *chưa từng* có dữ liệu, thường là do tọa độ hoặc từ khóa HERE trong `roads.py` sai; nếu nhiều tuyến cùng thiếu, xem log các task thu thập (key, mạng).
 - **Airflow không chạy task:** xác nhận DAG đã được bật (unpause) và không có lỗi nạp DAG (`docker compose exec airflow airflow dags list-import-errors`); xem log task trong giao diện Airflow.
 - **Giờ trên dashboard lệch 7 tiếng:** container phải có `TZ=Asia/Ho_Chi_Minh` (đã đặt trong `docker-compose.yml`).
 

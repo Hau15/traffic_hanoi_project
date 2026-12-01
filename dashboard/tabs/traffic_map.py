@@ -32,7 +32,8 @@ def road_tooltip(row):
 
 
 def incident_tooltip(row):
-    delay = f"Làm chậm thêm khoảng {max(1, round(row['delay'] / 60))} phút" if row["delay"] else "Chưa ước tính thời gian trễ"
+    delay = (f"Làm chậm thêm khoảng {max(1, round(row['delay'] / 60))} phút" if row["delay"]
+             else "Chưa ước tính thời gian trễ")
     return pd.Series({
         "tip_title": f"Sự cố · {MAGNITUDE.get(row['magnitude_of_delay'], 'Chưa rõ')}",
         "tip_1": f"{row['from_road'] or '?'} → {row['to_road'] or '?'}",

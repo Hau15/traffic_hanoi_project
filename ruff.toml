@@ -1,0 +1,10 @@
+# Kiểm tra code: ruff check .   (CI chạy lệnh này mỗi lần push)
+line-length = 120
+target-version = "py312"
+extend-exclude = ["venv", "airflow/logs"]
+
+[lint]
+# E/W: lỗi trình bày (pycodestyle), F: lỗi thật (biến chưa dùng, import thừa...), B: lỗi hay gặp (bugbear)
+select = ["E", "F", "W", "B"]
+# zip(strict=...) không cần: các danh sách luôn được tạo cùng độ dài từ cùng một bảng
+ignore = ["B905"]
