@@ -26,7 +26,7 @@ HERE_ROADS = {
     "Vành Đai 3 trên cao (Mai Dịch)": (21.0366, 105.7780),
     "Cầu Thanh Trì (Hoàng Mai)": (20.9855, 105.9038),
     "Đại lộ Thăng Long (Nam Từ Liêm)": (21.0118, 105.7667),
-    "Quốc lộ 1A (Cầu Giẽ)": (20.8920, 105.8920),
+    "Quốc lộ 1A (Thường Tín)": (20.8707, 105.8771),
     "Cầu Nhật Tân (Tây Hồ)": (21.0933, 105.8200),
 }
 
@@ -38,7 +38,7 @@ HERE_MATCH = {
     "Vành Đai 3 trên cao (Mai Dịch)": "Mai Dich",
     "Cầu Thanh Trì (Hoàng Mai)": "Thanh Tri",
     "Đại lộ Thăng Long (Nam Từ Liêm)": "Thang Long",
-    "Quốc lộ 1A (Cầu Giẽ)": "Quoc Lo 1",
+    "Quốc lộ 1A (Thường Tín)": "1A",  # HERE ghi "1A" hoặc "1A/Cao Toc Phap Van"
     "Cầu Nhật Tân (Tây Hồ)": "Nhat Tan",
 }
 
