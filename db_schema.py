@@ -12,6 +12,16 @@ def _add_column_if_missing(cursor, table, column, definition):
         cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
 
+def _add_index_if_missing(cursor, table, index, columns):
+    cursor.execute(
+        """SELECT COUNT(*) FROM information_schema.STATISTICS
+           WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s AND INDEX_NAME = %s""",
+        (table, index),
+    )
+    if cursor.fetchone()[0] == 0:
+        cursor.execute(f"ALTER TABLE {table} ADD INDEX {index} ({columns})")
+
+
 def _table_exists(cursor, table):
     cursor.execute(
         "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s",
@@ -31,6 +41,9 @@ def ensure_map_schema(cursor):
             updated_at DATETIME NOT NULL
         )
     """)
+    # Thống kê theo ngày/tuần/tháng/năm trên dashboard lọc fact_flow theo khoảng thời gian
+    if _table_exists(cursor, "fact_flow"):
+        _add_index_if_missing(cursor, "fact_flow", "idx_flow_time", "record_time")
     # Vị trí (điểm giữa) của sự cố
     for table in ("traffic_incidents", "fact_traffic"):
         if _table_exists(cursor, table):

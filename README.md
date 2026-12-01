@@ -27,7 +27,8 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 - Thu thập luồng giao thông tại một số điểm từ HERE Traffic API.
 - Thu thập sự cố giao thông trong vùng bounding box Hà Nội từ TomTom.
 - Chuyển dữ liệu sự cố vào các bảng chiều và bảng sự kiện theo mô hình Star Schema.
-- Hiển thị tốc độ mới nhất, lịch sử tốc độ/thời gian di chuyển và các sự cố trên dashboard.
+- Dashboard 4 tab, số liệu tính bằng **phút**: thời gian đi hết đoạn đường mà API đo và số phút chậm thêm so với lúc đường vắng. **Tổng quan**: tuyến chậm nhất, số tuyến chậm thêm từ 3 phút, sự cố trên tuyến, so với cùng giờ hôm qua. **Lịch sử**: thống kê theo ngày/tuần/tháng/năm, lọc ngày thường/cuối tuần, giờ nên tránh/nên đi của từng tuyến, bản đồ nhiệt phút chậm thêm (hàng = tuyến, cột = giờ / ngày / tuần / tháng / thứ trong tuần, so sánh trên cùng một khung giờ như cao điểm chiều 16–19h, ô có dưới 2 giờ đo để xám), so sánh với kỳ trước trên các khung giờ trùng nhau. **Bản đồ** và **Sự cố**.
+- Không có số lượng phương tiện: API TomTom/HERE đang dùng chỉ trả về tốc độ, thời gian di chuyển và mức kẹt xe; số lượt xe (ước tính) là sản phẩm riêng của TomTom (Traffic Volume / Historical Traffic Volumes).
 - DAG Airflow chạy toàn bộ pipeline mỗi 10 phút: tốc độ TomTom, tốc độ HERE, sự cố TomTom và biến đổi Star Schema.
 
 ## Công nghệ sử dụng

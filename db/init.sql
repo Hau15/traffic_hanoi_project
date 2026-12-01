@@ -48,7 +48,8 @@ CREATE TABLE IF NOT EXISTS `fact_flow` (
   `travel_time` int DEFAULT NULL,
   `confidence` float DEFAULT NULL,
   `api_source` varchar(50) DEFAULT 'tomtom',
-  PRIMARY KEY (`flow_id`)
+  PRIMARY KEY (`flow_id`),
+  KEY `idx_flow_time` (`record_time`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS `traffic_incidents` (
