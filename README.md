@@ -251,6 +251,7 @@ python -m pipeline here-flow     # tốc độ 5 tuyến từ HERE
 python -m pipeline tomtom-tiles  # mọi con đường nội thành (TomTom Vector Flow Tiles) theo ô H3
 python -m pipeline incidents     # sự cố toàn Hà Nội từ TomTom
 python -m pipeline transform     # nạp sự cố mới vào Star Schema
+python -m pipeline marts         # bảng tổng hợp theo giờ cho người phân tích (mart_*, view v_*)
 python -m pipeline quality       # kiểm tra tuyến nào lâu không có dữ liệu
 ```
 
@@ -306,7 +307,7 @@ DAG `hanoi_traffic_master_pipeline` được định nghĩa trong `airflow/dags/
 ```text
 ingest_tomtom_flow        ─────────────────────────┐
 ingest_here_flow          ─────────────────────────┤
-ingest_tomtom_tiles       ─────────────────────────┼──► check_data_quality
+ingest_tomtom_tiles       ─────────────────────────┼──► build_marts ──► check_data_quality
 ingest_tomtom_incidents ──► transform_incidents ───┘
 ```
 
@@ -330,6 +331,16 @@ curl -u admin:$AIRFLOW_ADMIN_PASSWORD -X POST -H 'Content-Type: application/json
   http://localhost:8080/api/v1/dags/hanoi_traffic_master_pipeline/dagRuns
 ```
 
+## Dữ liệu cho người phân tích
+
+Tab **Dữ liệu** của dashboard:
+
+- **Độ phủ dữ liệu**: mỗi nguồn thu được bao nhiêu phần trăm số lần đo trong từng ngày (ô trắng = máy tắt, không có dữ liệu). Chỉ nên so sánh giữa các ngày có độ phủ cao.
+- **4 bộ dữ liệu theo giờ**: tốc độ 17 tuyến, lưới toàn nội thành (ô H3, kèm mã H3 dạng chuỗi và tọa độ tâm ô để mở bằng kepler.gl/QGIS), sự cố toàn Hà Nội, độ phủ theo ngày. Chọn khoảng ngày, lọc giờ có độ phủ thấp, xem trước và **tải CSV** (UTF-8 có BOM, mở thẳng bằng Excel).
+- **Mô tả các cột** của từng bộ dữ liệu.
+
+Truy vấn trực tiếp bằng SQL: dùng các view `v_*` (xem bảng dưới).
+
 ## Cấu trúc dữ liệu
 
 | Bảng | Mục đích |
@@ -341,6 +352,8 @@ curl -u admin:$AIRFLOW_ADMIN_PASSWORD -X POST -H 'Content-Type: application/json
 | `dim_location` | Chiều tuyến đường/vị trí dùng để phân tích sự cố. |
 | `fact_traffic` | Bảng sự kiện giao thông được tạo từ dữ liệu sự cố và các bảng chiều (có `lat`/`lon` điểm giữa sự cố). |
 | `road_geometry` | Hình dạng mới nhất của đoạn đường mà API dùng để đo tốc độ, dùng để vẽ tuyến trên bản đồ. Tự tạo khi chạy pipeline. |
+| `mart_road_hourly`, `mart_cell_hourly`, `mart_incident_hourly`, `mart_coverage_hourly` | Bảng tổng hợp theo giờ (`pipeline marts`), chỉ lưu đại lượng cộng được (tổng, số lần đo) để gộp tiếp theo ngày/tuần vẫn đúng. Tính lại 2 giờ gần nhất sau mỗi lần thu thập. |
+| `v_road_hourly`, `v_cell_hourly`, `v_incident_hourly`, `v_coverage_daily` | View dễ đọc cho người phân tích (trung bình, tỉ lệ, độ phủ `completeness`). Mô tả từng cột: `DATASETS` trong `pipeline/marts.py`, hoặc tab **Dữ liệu** của dashboard. |
 | `etl_state` | Mốc `id` cuối cùng của `traffic_incidents` đã được `pipeline transform` nạp vào Star Schema. |
 
 ## Khắc phục sự cố

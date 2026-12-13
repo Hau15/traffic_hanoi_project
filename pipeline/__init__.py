@@ -5,7 +5,8 @@
   tomtom-tiles giao thông mọi con đường nội thành từ TomTom Vector Flow Tiles, gom theo ô H3 -> fact_cell_flow
   incidents    sự cố toàn Hà Nội từ TomTom Incident API     -> traffic_incidents
   transform    nạp sự cố mới vào Star Schema (tăng dần)     -> dim_time, dim_location, fact_traffic
-  quality      kiểm tra tuyến bị mất dữ liệu / sự cố quá cũ (lỗi nếu có)
+  marts        bảng tổng hợp theo giờ + view cho người phân tích (tăng dần) -> mart_*, v_*
+  qualitykiểm tra tuyến bị mất dữ liệu / sự cố quá cũ (lỗi nếu có)
   rename-road  "Tên cũ" "Tên mới": đổi tên tuyến ở mọi bảng, giữ nguyên lịch sử (xem pipeline/rename.py)
 
 Cấu trúc:

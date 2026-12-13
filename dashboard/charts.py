@@ -89,3 +89,21 @@ def heatmap_chart(grid):
                       plot_bgcolor=NO_DATA_GREY, yaxis=dict(autorange="reversed", type="category"),
                       xaxis=dict(type="category", tickangle=0))
     return fig
+
+
+FEED_LABELS = {"tomtom-flow": "TomTom · 12 tuyến", "here-flow": "HERE · 5 tuyến",
+               "tomtom-tiles": "TomTom · lưới nội thành", "incidents": "TomTom · sự cố"}
+COVERAGE_COLORS = [[0, "#f1f3f5"], [0.5, "#a9d6b9"], [1, "#2e9e5b"]]
+
+
+def coverage_chart(matrix):
+    """Độ phủ dữ liệu: mỗi hàng một nguồn, mỗi cột một ngày (trắng = không thu được gì)."""
+    fig = go.Figure(go.Heatmap(
+        z=matrix.values * 100, x=[f"{d:%d/%m}" for d in matrix.columns],
+        y=[FEED_LABELS.get(f, f) for f in matrix.index], zmin=0, zmax=100, colorscale=COVERAGE_COLORS,
+        xgap=1, ygap=2, colorbar=dict(title="%", thickness=12),
+        hovertemplate="<b>%{y}</b> · %{x}<br>độ phủ %{z:.0f}%<extra></extra>",
+    ))
+    fig.update_layout(height=80 + 34 * len(matrix), margin=dict(t=10, b=10, l=0, r=0), separators=",.",
+                      yaxis=dict(autorange="reversed"), xaxis=dict(type="category", tickangle=0, nticks=20))
+    return fig

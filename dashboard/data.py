@@ -3,6 +3,7 @@
 Các tab chỉ gọi những hàm load_* này, không viết SQL. Muốn đổi schema thì chỉ sửa file này.
 """
 from datetime import timedelta
+from decimal import Decimal
 
 import mysql.connector
 import pandas as pd
@@ -96,6 +97,35 @@ def load_same_time_yesterday(ts):
         GROUP BY road_name
     """, (ref - timedelta(minutes=30), ref + timedelta(minutes=30)))
     return df, ref
+
+
+# ---------- Bộ dữ liệu cho người phân tích (view v_* của pipeline/marts.py) ----------
+
+@st.cache_data(ttl=300)
+def load_coverage():
+    """Độ phủ mỗi nguồn theo ngày; bảng rỗng nếu job marts chưa chạy lần nào."""
+    try:
+        return query("SELECT day, feed, batches, completeness FROM v_coverage_daily")
+    except (mysql.connector.Error, pd.errors.DatabaseError):
+        return pd.DataFrame(columns=["day", "feed", "batches", "completeness"])
+
+
+@st.cache_data(ttl=300)
+def load_view(view, start, end, min_completeness=0.0):
+    """Các dòng của một view v_* trong [start, end) (theo cột day), lọc giờ có độ phủ thấp."""
+    allowed = {"v_road_hourly", "v_cell_hourly", "v_incident_hourly", "v_coverage_daily"}
+    if view not in allowed:  # tên view ghép vào SQL: chỉ nhận danh sách cố định
+        raise ValueError(f"view không hợp lệ: {view}")
+    sql = f"SELECT * FROM {view} WHERE day >= %s AND day < %s"
+    if view != "v_coverage_daily":
+        df = query(sql + " AND completeness >= %s ORDER BY hour_start", (start, end, min_completeness))
+    else:
+        df = query(sql + " ORDER BY day, feed", (start, end))
+    # Phép chia trong view trả về DECIMAL -> cột object của pandas: đổi sang số thực để tính/làm tròn được
+    for col in df.columns:
+        if df[col].dtype == object and df[col].map(lambda v: isinstance(v, Decimal)).any():
+            df[col] = pd.to_numeric(df[col], errors="coerce").astype(float)
+    return df
 
 
 # ---------- Lịch sử ----------

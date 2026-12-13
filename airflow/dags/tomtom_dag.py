@@ -57,4 +57,8 @@ with DAG(
     # Kiểm tra cuối: chạy cả khi task trước lỗi (all_done), báo đỏ nếu có tuyến lâu không có dữ liệu.
     # Không thử lại: dữ liệu thiếu thì chạy lại ngay cũng không khác.
     quality = run_job("check_data_quality", "quality", trigger_rule=TriggerRule.ALL_DONE, retries=0)
-    [tomtom_flow, here_flow, tomtom_tiles, transform] >> quality
+
+    # Bảng tổng hợp theo giờ cho người phân tích (pipeline/marts.py): làm mới với những gì đã thu được,
+    # kể cả khi một nguồn lỗi (all_done); tính lại 2 giờ gần nhất nên lần sau tự bù phần thiếu.
+    marts = run_job("build_marts", "marts", trigger_rule=TriggerRule.ALL_DONE)
+    [tomtom_flow, here_flow, tomtom_tiles, transform] >> marts >> quality
