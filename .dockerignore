@@ -15,3 +15,5 @@ airflow/
 .dockerignore
 .vscode/
 .idea/
+deploy/
+docs/
