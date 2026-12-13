@@ -2,6 +2,7 @@
 import numpy as np
 import plotly.graph_objects as go
 
+from analytics.export import FEED_LABELS
 from analytics.heatmap import color_max
 from analytics.metrics import SLOW_MIN
 from analytics.series import RESOLUTION
@@ -91,8 +92,6 @@ def heatmap_chart(grid):
     return fig
 
 
-FEED_LABELS = {"tomtom-flow": "TomTom · 12 tuyến", "here-flow": "HERE · 5 tuyến",
-               "tomtom-tiles": "TomTom · lưới nội thành", "incidents": "TomTom · sự cố"}
 COVERAGE_COLORS = [[0, "#f1f3f5"], [0.5, "#a9d6b9"], [1, "#2e9e5b"]]
 
 

@@ -1,10 +1,12 @@
 """Tab Tổng quan: tình hình hiện tại của các tuyến, so với cùng giờ hôm qua."""
 import streamlit as st
 
+from analytics import grid
 from analytics.incidents import INCIDENT_NEAR_M, SERIOUS, incidents_per_road
 from analytics.metrics import SLOW_MIN, with_minutes
 from dashboard import charts, data
 from dashboard.format import fmt_min, vn_num, vn_time
+from dashboard.tabs.traffic_map import render_city_summary
 
 LENGTH_NOTE = ("Thời gian tính trên đoạn đường mà API đo (độ dài ghi trong bảng). Với 4 tuyến nguồn HERE, "
                "độ dài là tổng các đoạn cùng tên nên có thể gồm cả hai chiều.")
@@ -26,6 +28,7 @@ def render(current):
                "(độ dài ở cột Dài), so với lúc đường vắng.")
     render_yesterday(timed, df["record_time"].max(), lengths)
     render_metrics(df, timed, inc, serious_road)
+    render_city_summary(grid.city_summary(data.load_latest_cells()))
     st.plotly_chart(charts.delay_bar_chart(timed.sort_values("delay")), width="stretch")
     render_table(df)
     st.caption(LENGTH_NOTE)
@@ -68,32 +71,34 @@ def render_metrics(df, timed, inc, serious_road):
 
 
 def render_table(df):
+    """Mỗi tuyến một dòng, đủ 17 tuyến không phải cuộn trong bảng; cột gộp lại để không tràn ngang."""
+    table = df.assign(
+        km_text=df["km"].map(lambda x: vn_num(x) if x == x else "—"),
+        travel_text=[f"{fmt_min(t)} (vắng {fmt_min(n)})" for t, n in zip(df["travel"], df["normal"])],
+        delay_text=df["delay"].map(lambda x: fmt_min(x, True)),
+        speed_text=[f"{s:.0f} / {f:.0f}" for s, f in zip(df["current_speed"], df["free_flow_speed"])],
+        source=df["api_source"].map({"here": "HERE"}).fillna("TomTom"),
+        updated=df["record_time"].map(lambda t: f"{t:%H:%M}"))
     st.dataframe(
-        df.assign(
-            km_text=df["km"].map(lambda x: vn_num(x) if x == x else "—"),
-            travel_text=df["travel"].map(fmt_min), normal_text=df["normal"].map(fmt_min),
-            delay_text=df["delay"].map(lambda x: fmt_min(x, True)),
-            updated=df["record_time"].map(vn_time),
-            source=df["api_source"].map({"here": "HERE"}).fillna("TomTom"))[
-            ["road_name", "travel_text", "normal_text", "delay_text", "km_text", "pct", "status",
-             "current_speed", "free_flow_speed", "incidents", "source", "updated"]],
-        hide_index=True, width="stretch",
+        table[["road_name", "delay_text", "travel_text", "km_text", "pct", "status", "speed_text",
+               "incidents", "source", "updated"]],
+        hide_index=True, width="stretch", height=35 * (len(table) + 1) + 3,
         column_config={
             "road_name": "Tuyến đường",
-            "status": st.column_config.TextColumn(
-                "Mức (theo % tốc độ)",
-                help="Xếp mức theo % tốc độ bình thường. Tuyến dài có thể chậm thêm nhiều phút dù vẫn 'thông thoáng'"),
-            "travel_text": st.column_config.TextColumn("Đi mất (phút)"),
-            "normal_text": st.column_config.TextColumn("Lúc vắng (phút)", help="Thời gian đi khi đường vắng"),
             "delay_text": st.column_config.TextColumn("Chậm thêm (phút)"),
+            "travel_text": st.column_config.TextColumn(
+                "Đi mất (phút)", help="Thời gian đi hết đoạn đo lúc này, trong ngoặc là lúc đường vắng"),
             "km_text": st.column_config.TextColumn("Dài (km)", help="Độ dài đoạn đường mà API đo"),
-            "current_speed": st.column_config.NumberColumn("Tốc độ hiện tại (km/h)", format="%d"),
-            "free_flow_speed": st.column_config.NumberColumn("Tốc độ lúc vắng (km/h)", format="%d"),
-            "pct": st.column_config.NumberColumn("% tốc độ bình thường", format="%d%%"),
+            "pct": st.column_config.ProgressColumn(
+                "% tốc độ bình thường", format="%d%%", min_value=0, max_value=100,
+                help="Tốc độ hiện tại so với lúc đường vắng; dưới 50% là ùn tắc"),
+            "status": st.column_config.TextColumn(
+                "Mức",
+                help="Xếp mức theo % tốc độ bình thường. Tuyến dài có thể chậm thêm nhiều phút dù vẫn 'thông thoáng'"),
+            "speed_text": st.column_config.TextColumn("Tốc độ (km/h)", help="Hiện tại / lúc đường vắng"),
             "incidents": st.column_config.NumberColumn(
-                "Sự cố trên tuyến", format="%d",
-                help=f"Số sự cố TomTom nằm cách đoạn đường đo không quá {INCIDENT_NEAR_M} m"),
+                "Sự cố", format="%d", help=f"Số sự cố TomTom nằm cách đoạn đường đo không quá {INCIDENT_NEAR_M} m"),
             "source": "Nguồn",
-            "updated": "Cập nhật",
+            "updated": st.column_config.TextColumn("Đo lúc", help="Thời điểm của lần đo mới nhất của tuyến"),
         },
     )

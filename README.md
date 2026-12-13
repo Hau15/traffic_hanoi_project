@@ -30,7 +30,7 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 - Thu thập luồng giao thông tại một số điểm từ HERE Traffic API.
 - Thu thập sự cố giao thông trong vùng bounding box Hà Nội từ TomTom.
 - Chuyển dữ liệu sự cố vào các bảng chiều và bảng sự kiện theo mô hình Star Schema.
-- Dashboard 4 tab, số liệu tính bằng **phút**: thời gian đi hết đoạn đường mà API đo và số phút chậm thêm so với lúc đường vắng. **Tổng quan**: tuyến chậm nhất, số tuyến chậm thêm từ 3 phút, sự cố trên tuyến, so với cùng giờ hôm qua. **Lịch sử**: tự chọn ngày/tuần/tháng/năm hoặc một khoảng tùy ý, lọc ngày thường/cuối tuần, giờ nên tránh/nên đi (6h–22h) của từng tuyến, số sự cố trung bình cùng lúc trên tuyến (TomTom đổi mã sự cố liên tục nên không đếm số mã), bản đồ nhiệt phút chậm thêm trong đúng kỳ đã chọn (hàng = tuyến, cột = giờ / ngày / tuần / tháng / thứ trong tuần tùy độ dài kỳ, so sánh trên cùng một khung giờ như cao điểm chiều 16–19h, ô có dưới 2 giờ đo để xám), so sánh với kỳ trước trên các khung giờ trùng nhau. **Bản đồ** và **Sự cố**.
+- Dashboard 6 tab, số liệu tính bằng **phút**: thời gian đi hết đoạn đường mà API đo và số phút chậm thêm so với lúc đường vắng. Ba tab tình hình hiện tại (**Tổng quan**, **Bản đồ**, **Sự cố**) tự làm mới mỗi 60 giây; ba tab phân tích (**Lịch sử**, **Báo cáo tuần**, **Dữ liệu**) không bị làm mới giữa chừng. Chỉ tab đang mở mới chạy, tab đang mở nằm trên URL (`?tab=...`), và có cảnh báo khi dữ liệu ngừng cập nhật quá 30 phút. **Tổng quan**: tuyến chậm nhất, số tuyến chậm thêm từ 3 phút, sự cố trên tuyến, tình hình toàn nội thành, so với cùng giờ hôm qua. **Lịch sử**: tự chọn ngày/tuần/tháng/năm hoặc một khoảng tùy ý, lọc ngày thường/cuối tuần, giờ nên tránh/nên đi (6h–22h) của từng tuyến, số sự cố trung bình cùng lúc trên tuyến (TomTom đổi mã sự cố liên tục nên không đếm số mã), bản đồ nhiệt phút chậm thêm trong đúng kỳ đã chọn (hàng = tuyến, cột = giờ / ngày / tuần / tháng / thứ trong tuần tùy độ dài kỳ, so sánh trên cùng một khung giờ như cao điểm chiều 16–19h, ô có dưới 2 giờ đo để xám), so sánh với kỳ trước trên các khung giờ trùng nhau. **Báo cáo tuần** và **Dữ liệu**: xem bên dưới.
 - Không có số lượng phương tiện: API TomTom/HERE đang dùng chỉ trả về tốc độ, thời gian di chuyển và mức kẹt xe; số lượt xe (ước tính) là sản phẩm riêng của TomTom (Traffic Volume / Historical Traffic Volumes).
 - DAG Airflow chạy toàn bộ pipeline mỗi 10 phút: tốc độ TomTom, tốc độ HERE, sự cố TomTom và biến đổi Star Schema.
 
@@ -68,6 +68,7 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 │   ├── rename.py                  #   đổi tên tuyến mà giữ nguyên lịch sử
 │   └── log.py                     #   logging, che API key trong mọi dòng log
 ├── app.py                         # Điểm vào dashboard: streamlit run app.py
+├── .streamlit/config.toml         # Cấu hình Streamlit (ẩn nút Deploy)
 ├── analytics/                     # Tính toán thuần (pandas), không phụ thuộc Streamlit/MySQL
 │   ├── periods.py                 #   kỳ ngày/tuần/tháng/năm/tùy chọn, kỳ trước, độ phủ
 │   ├── metrics.py                 #   phút đi/chậm thêm, xếp hạng tuyến, so sánh công bằng
@@ -77,7 +78,7 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 │   ├── data.py                    #   MỌI câu SQL của dashboard (có cache)
 │   ├── charts.py                  #   dựng biểu đồ Plotly
 │   ├── format.py, theme.py        #   định dạng số/giờ kiểu Việt Nam, màu sắc
-│   └── tabs/                      #   overview, history, traffic_map, incidents: mỗi tab một file
+│   └── tabs/                      #   overview, traffic_map, incidents, history, reports, datasets: mỗi tab một file
 ├── tests/                         # pytest (không cần MySQL hay API key)
 ├── .github/workflows/ci.yml       # GitHub Actions: ruff + pytest mỗi lần push
 ├── db/init.sql                    # Tạo toàn bộ bảng khi MySQL khởi động lần đầu
@@ -254,6 +255,7 @@ python -m pipeline tomtom-tiles  # mọi con đường nội thành (TomTom Vect
 python -m pipeline incidents     # sự cố toàn Hà Nội từ TomTom
 python -m pipeline transform     # nạp sự cố mới vào Star Schema
 python -m pipeline marts         # bảng tổng hợp theo giờ cho người phân tích (mart_*, view v_*)
+python -m pipeline report        # báo cáo tuần vừa kết thúc (report 2026-12-01: tuần chứa ngày đó; report all: mọi tuần)
 python -m pipeline quality       # kiểm tra tuyến nào lâu không có dữ liệu
 ```
 
@@ -313,6 +315,8 @@ ingest_tomtom_tiles       ──────────────────
 ingest_tomtom_incidents ──► transform_incidents ───┘
 ```
 
+DAG thứ hai, `hanoi_traffic_weekly_report` (`airflow/dags/weekly_report_dag.py`), chạy 7h sáng thứ Hai: `pipeline marts` rồi `pipeline report`.
+
 - Mỗi task chạy `python -m pipeline <job>`. Khi chạy bằng Compose, task chạy code trong `/opt/project` (thư mục dự án gắn vào container, chỉ đọc) bằng Python của image Airflow. Khi chạy Airflow trên máy, task dùng Python trong `venv/` của dự án. Có thể ghi đè bằng biến `TRAFFIC_PROJECT_DIR` và `TRAFFIC_PYTHON`.
 - Mỗi task có giới hạn 5 phút.
 - Job báo lỗi (exit code 1) khi gặp lỗi DB, khi API sự cố lỗi, hoặc khi **không tuyến nào** lấy được tốc độ (ví dụ key hết hạn). Lỗi lẻ tẻ ở một vài tuyến chỉ được ghi cảnh báo. Task lỗi được Airflow chạy lại 1 lần sau 5 phút.
@@ -343,6 +347,12 @@ Chạy trên laptop thì máy tắt là mất dữ liệu (tab **Dữ liệu** c
 
 ## Dữ liệu cho người phân tích
 
+Tab **Báo cáo tuần** của dashboard: mỗi sáng thứ Hai lúc 7h, DAG `hanoi_traffic_weekly_report` tạo báo cáo cho tuần vừa qua (lưu ở bảng `report_weekly`, tải về dạng `.md`). Nội dung:
+
+- **Độ tin cậy**: bao nhiêu ngày trong tuần đủ dữ liệu. Dưới 4/7 ngày thì báo cáo ghi rõ "chỉ để tham khảo".
+- **Tóm tắt**: số phút chậm thêm giờ cao điểm so với tuần trước (chỉ so trên khung giờ cả hai tuần đều có dữ liệu), khung giờ tệ nhất, tuyến tệ nhất, điểm nóng, số sự cố đang diễn ra cùng lúc.
+- **Độ phủ dữ liệu theo ngày**, **xếp hạng 17 tuyến** (giờ nên tránh / nên đi), **10 điểm nóng toàn nội thành** (kèm tuyến gần nhất và liên kết bản đồ).
+
 Tab **Dữ liệu** của dashboard:
 
 - **Độ phủ dữ liệu**: mỗi nguồn thu được bao nhiêu phần trăm số lần đo trong từng ngày (ô trắng = máy tắt, không có dữ liệu). Chỉ nên so sánh giữa các ngày có độ phủ cao.
@@ -364,6 +374,7 @@ Truy vấn trực tiếp bằng SQL: dùng các view `v_*` (xem bảng dưới).
 | `road_geometry` | Hình dạng mới nhất của đoạn đường mà API dùng để đo tốc độ, dùng để vẽ tuyến trên bản đồ. Tự tạo khi chạy pipeline. |
 | `mart_road_hourly`, `mart_cell_hourly`, `mart_incident_hourly`, `mart_coverage_hourly` | Bảng tổng hợp theo giờ (`pipeline marts`), chỉ lưu đại lượng cộng được (tổng, số lần đo) để gộp tiếp theo ngày/tuần vẫn đúng. Tính lại 2 giờ gần nhất sau mỗi lần thu thập. |
 | `v_road_hourly`, `v_cell_hourly`, `v_incident_hourly`, `v_coverage_daily` | View dễ đọc cho người phân tích (trung bình, tỉ lệ, độ phủ `completeness`). Mô tả từng cột: `DATASETS` trong `pipeline/marts.py`, hoặc tab **Dữ liệu** của dashboard. |
+| `report_weekly` | Báo cáo tuần dạng Markdown (`pipeline report`), mỗi tuần một dòng. |
 | `etl_state` | Mốc `id` cuối cùng của `traffic_incidents` đã được `pipeline transform` nạp vào Star Schema. |
 
 ## Khắc phục sự cố
