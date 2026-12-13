@@ -67,7 +67,7 @@ def render_metrics(df, timed, inc, serious_road):
                                                          zip(on_road["road_name"], on_road["incidents"])) + ". ")
                     if len(on_road) else "")
                    + f"Trong đó {int(serious_road.sum())} sự cố nghiêm trọng. Toàn Hà Nội đang có {len(inc)} sự cố "
-                     "(xem tab Sự cố).")
+                     "(xem danh sách ở tab Bản đồ).")
 
 
 def render_table(df):
