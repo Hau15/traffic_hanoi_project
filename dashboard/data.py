@@ -60,6 +60,17 @@ def load_incident_points():
     """)
 
 
+@st.cache_data(ttl=30)
+def load_latest_cells(source="tomtom"):
+    """Lần đo mới nhất của lưới toàn nội thành (fact_cell_flow): mỗi ô H3 một dòng, chiều dài tính bằng mét."""
+    return query("""
+        SELECT h3_cell, road_m, closed_m, jam_m, speed_ratio, record_time
+        FROM fact_cell_flow
+        WHERE source = %s
+          AND record_time = (SELECT MAX(record_time) FROM fact_cell_flow WHERE source = %s)
+    """, (source, source))
+
+
 @st.cache_data(ttl=60)  # cùng chu kỳ làm mới: hình dạng đổi thì bản đồ cập nhật ngay
 def load_geometry():
     return query("SELECT road_name, paths FROM road_geometry")

@@ -7,3 +7,4 @@ numpy==2.5.5
 plotly==7.2.0
 mysql-connector-python==26.10.0
 requests==2.34.2
+h3==4.5.1  # lưới lục giác: pipeline tomtom-tiles (và bản đồ toàn thành phố sau này)

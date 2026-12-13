@@ -87,12 +87,14 @@ def test_one_failing_road_does_not_stop_the_others():
 def test_quality_check_flags_missing_and_stale_roads():
     now = datetime(2026, 12, 1, 15, 0)
     latest = {"A": now - timedelta(minutes=10), "B": now - timedelta(hours=3)}
-    problems = find_problems(latest, now - timedelta(minutes=5), now, roads=["A", "B", "Quốc lộ 1A"])
-    assert len(problems) == 2
+    feeds = {"Sự cố": now - timedelta(minutes=5), "Lưới": now - timedelta(minutes=45)}
+    problems = find_problems(latest, feeds, now, roads=["A", "B", "Quốc lộ 1A"])
+    assert len(problems) == 3
     assert problems[0].startswith("B: không có dữ liệu mới từ 12:00 01/12 (3 giờ trước)")
     assert problems[1].startswith("Quốc lộ 1A: chưa từng có dữ liệu")
-    assert find_problems({"A": now}, None, now, roads=["A"]) == ["Sự cố: chưa từng có dữ liệu"]
-    assert find_problems({"A": now - timedelta(minutes=25)}, now, now, roads=["A"]) == []  # lỡ 1–2 lần: chưa báo
+    assert problems[2] == "Lưới: không có dữ liệu mới từ 14:15 01/12 (45 phút trước)"
+    assert find_problems({"A": now}, {"Sự cố": None}, now, roads=["A"]) == ["Sự cố: chưa từng có dữ liệu"]
+    assert find_problems({"A": now - timedelta(minutes=25)}, {"Sự cố": now}, now, roads=["A"]) == []  # lỡ 1–2 lần
 
 
 def test_logs_never_contain_api_key(monkeypatch, capsys):

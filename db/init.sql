@@ -1,6 +1,6 @@
 -- Tạo schema traffic_db khi container MySQL khởi động lần đầu (volume trống).
 -- Sinh từ database đang chạy (SHOW CREATE TABLE); các script cũng tự bổ sung
--- road_geometry, etl_state, cột lat/lon nếu thiếu (xem db_schema.py, transform_data.py).
+-- road_geometry, etl_state, fact_cell_flow, cột lat/lon nếu thiếu (xem pipeline/db.py).
 SET NAMES utf8mb4;
 USE traffic_db;
 
@@ -72,6 +72,17 @@ CREATE TABLE IF NOT EXISTS `road_geometry` (
   `paths` json NOT NULL,
   `updated_at` datetime NOT NULL,
   PRIMARY KEY (`road_name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `fact_cell_flow` (
+  `record_time` datetime NOT NULL,
+  `source` varchar(16) NOT NULL,
+  `h3_cell` bigint unsigned NOT NULL,
+  `road_m` smallint unsigned NOT NULL,
+  `closed_m` smallint unsigned NOT NULL,
+  `jam_m` smallint unsigned NOT NULL,
+  `speed_ratio` float DEFAULT NULL,
+  PRIMARY KEY (`record_time`,`source`,`h3_cell`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS `etl_state` (

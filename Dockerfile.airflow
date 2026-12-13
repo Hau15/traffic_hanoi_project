@@ -3,4 +3,6 @@
 FROM apache/airflow:2.11.2-python3.12
 
 # requests / mysql-connector-python ghim theo bản đang chạy ổn cùng Airflow 2.11.2 (xem requirements.txt cho dashboard)
-RUN pip install --no-cache-dir "apache-airflow==${AIRFLOW_VERSION}" requests==2.32.5 mysql-connector-python==9.6.0
+# h3: lưới lục giác cho job tomtom-tiles (cùng phiên bản với requirements.txt)
+RUN pip install --no-cache-dir "apache-airflow==${AIRFLOW_VERSION}" requests==2.32.5 mysql-connector-python==9.6.0 \
+    h3==4.5.1
