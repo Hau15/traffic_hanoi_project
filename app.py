@@ -15,13 +15,13 @@ import streamlit as st
 from analytics.metrics import add_status
 from dashboard import data
 from dashboard.format import vn_time
-from dashboard.tabs import datasets, history, incidents, overview, reports, traffic_map
+from dashboard.tabs import datasets, history, overview, reports, traffic_map
 
 st.set_page_config(page_title="Giao thông Hà Nội", layout="wide")  # lệnh Streamlit đầu tiên được chạy
 
 REFRESH = "60s"
 STALE_AFTER = timedelta(minutes=30)  # pipeline lấy dữ liệu mỗi 10 phút: quá 30 phút là đã lỡ 3 lần
-TABS = ["Tổng quan", "Bản đồ", "Sự cố", "Lịch sử", "Báo cáo", "Dữ liệu"]
+TABS = ["Tổng quan", "Bản đồ", "Lịch sử", "Báo cáo", "Dữ liệu"]
 # Tiền tố key của các widget cần giữ lựa chọn khi chuyển tab. KHÔNG thêm key của nút bấm / nút tải về:
 # Streamlit không cho gán giá trị cho nút.
 KEEP_STATE = ("period_", "dataset_key", "range_", "strict_", "report_kind", "report_pick_",
@@ -61,11 +61,6 @@ def live_map():
     traffic_map.render(current_status())
 
 
-@st.fragment(run_every=REFRESH)
-def live_incidents():
-    incidents.render(data.load_incidents())
-
-
 st.title("Giám sát giao thông Hà Nội")
 if data.load_current().empty:
     st.warning("Chưa có dữ liệu trong cơ sở dữ liệu.")
@@ -75,7 +70,7 @@ keep_widget_state()
 header()
 # on_change="rerun": chỉ tab đang mở chạy code (tab.open); bind: tab đang mở nằm trên URL (?tab=...)
 tabs = dict(zip(TABS, st.tabs(TABS, key="tab", on_change="rerun", bind="query-params")))
-for name, render in [("Tổng quan", live_overview), ("Bản đồ", live_map), ("Sự cố", live_incidents),
+for name, render in [("Tổng quan", live_overview), ("Bản đồ", live_map),
                      ("Lịch sử", history.render), ("Báo cáo", reports.render), ("Dữ liệu", datasets.render)]:
     if tabs[name].open:
         with tabs[name]:

@@ -1,5 +1,5 @@
-"""Tab Bản đồ: lưới toàn nội thành (ô H3) và các tuyến tô màu theo tỉ lệ tốc độ, kèm điểm sự cố;
-rê chuột để xem chi tiết."""
+"""Tab Bản đồ: lưới toàn nội thành (ô H3) và các tuyến tô màu theo tỉ lệ tốc độ, kèm điểm sự cố
+(rê chuột để xem chi tiết); bên dưới là danh sách sự cố (dashboard/tabs/incidents.py)."""
 from datetime import datetime, timedelta
 
 import pandas as pd
@@ -9,6 +9,7 @@ import streamlit as st
 from analytics import grid
 from analytics.incidents import MAGNITUDE
 from dashboard import data
+from dashboard.tabs import incidents
 from dashboard.format import vn_num, vn_time
 from dashboard.theme import GRADIENT, INCIDENT_RGB, ratio_to_rgb
 from roads import ALL_ROADS, HANOI_CENTER
@@ -158,8 +159,11 @@ def render(current):
         render_city_summary(grid.city_summary(cells))
         if not cells.empty:
             grid_layers.append(grid_layer(cells))
+    # Bản đồ nằm trên danh sách sự cố nhưng vẽ sau, vì các chấm sự cố dùng bộ lọc của danh sách
+    map_box = st.container()
+    flt = incidents.render(data.load_incidents())
     if show_incidents:
-        inc = data.load_incident_points()
+        inc = flt.apply(data.load_incident_points())
         if not inc.empty:
             inc[TIP_FIELDS] = inc.apply(incident_tooltip, axis=1)
             inc["radius"] = (inc["delay"].fillna(0).clip(lower=0) ** 0.5 * 12).clip(60, 600)
@@ -176,7 +180,8 @@ def render(current):
         map_style="light",
         tooltip=TOOLTIP,
     )
-    st.pydeck_chart(deck, width="stretch", height=560)
-    legend(show_grid)
-    if not unknown.empty:
-        st.caption("Chưa có tọa độ trong roads.py: " + ", ".join(unknown["road_name"]))
+    with map_box:
+        st.pydeck_chart(deck, width="stretch", height=560)
+        legend(show_grid)
+        if not unknown.empty:
+            st.caption("Chưa có tọa độ trong roads.py: " + ", ".join(unknown["road_name"]))
