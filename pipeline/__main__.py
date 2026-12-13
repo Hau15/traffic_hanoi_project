@@ -13,6 +13,7 @@ def main(argv=None):
         "tomtom-tiles": _tiles,
         "incidents": _incidents,
         "transform": _transform,
+        "marts": _marts,
         "quality": _quality,
         "rename-road": lambda: _rename(args.names),
     }
@@ -53,6 +54,11 @@ def _incidents():
 def _transform():
     from pipeline.transform import run_transform
     run_transform()
+
+
+def _marts():
+    from pipeline.marts import run_marts
+    run_marts()
 
 
 def _quality():
