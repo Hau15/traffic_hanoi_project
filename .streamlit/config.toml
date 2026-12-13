@@ -1,0 +1,7 @@
+# Cấu hình Streamlit của dashboard (được copy vào image cùng code)
+[client]
+toolbarMode = "minimal"   # bỏ nút "Deploy" (dashboard chạy nội bộ, không deploy lên Streamlit Cloud)
+
+[global]
+# app.py gán lại trạng thái widget của các tab đang đóng để giữ lựa chọn khi chuyển tab (xem keep_widget_state)
+disableWidgetStateDuplicationWarning = true

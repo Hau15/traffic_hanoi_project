@@ -3,6 +3,8 @@ import h3
 import pandas as pd
 
 FEEDS = ["tomtom-flow", "here-flow", "tomtom-tiles", "incidents"]
+FEED_LABELS = {"tomtom-flow": "TomTom · 12 tuyến", "here-flow": "HERE · 5 tuyến",
+               "tomtom-tiles": "TomTom · lưới nội thành", "incidents": "TomTom · sự cố"}
 MAX_CELL_DAYS = 31     # lưới ô: ~27.000 dòng/ngày, giới hạn khoảng ngày để file CSV không quá nặng
 MIN_COMPLETENESS = 0.5  # lọc mặc định: bỏ giờ có dưới một nửa số lần đo
 

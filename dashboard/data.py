@@ -128,6 +128,21 @@ def load_view(view, start, end, min_completeness=0.0):
     return df
 
 
+@st.cache_data(ttl=300)
+def load_report_list():
+    """Các báo cáo tuần đã tạo (mới nhất trước); bảng rỗng nếu job report chưa chạy lần nào."""
+    try:
+        return query("SELECT week_start, generated_at, good_days FROM report_weekly ORDER BY week_start DESC")
+    except (mysql.connector.Error, pd.errors.DatabaseError):
+        return pd.DataFrame(columns=["week_start", "generated_at", "good_days"])
+
+
+@st.cache_data(ttl=300)
+def load_report(week_start):
+    df = query("SELECT markdown FROM report_weekly WHERE week_start = %s", (week_start,))
+    return df["markdown"].iloc[0] if not df.empty else None
+
+
 # ---------- Lịch sử ----------
 
 @st.cache_data(ttl=300)

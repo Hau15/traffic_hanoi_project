@@ -14,15 +14,18 @@ def main(argv=None):
         "incidents": _incidents,
         "transform": _transform,
         "marts": _marts,
+        "report": lambda: _report(args.names),
         "quality": _quality,
         "rename-road": lambda: _rename(args.names),
     }
     parser = argparse.ArgumentParser(prog="python -m pipeline", description="Pipeline giao thông Hà Nội")
     parser.add_argument("job", choices=jobs)
-    parser.add_argument("names", nargs="*", help='rename-road: "Tên cũ" "Tên mới"')
+    parser.add_argument("names", nargs="*", help='rename-road: "Tên cũ" "Tên mới"; report: [YYYY-MM-DD | all]')
     args = parser.parse_args(argv)
-    if len(args.names) != (2 if args.job == "rename-road" else 0):
-        parser.error('rename-road cần đúng 2 tên: "Tên cũ" "Tên mới"; các job khác không nhận thêm tham số')
+    allowed = {"rename-road": {2}, "report": {0, 1}}.get(args.job, {0})
+    if len(args.names) not in allowed:
+        parser.error('rename-road cần đúng 2 tên: "Tên cũ" "Tên mới"; report nhận tối đa 1 tham số '
+                     '(YYYY-MM-DD hoặc all); các job khác không nhận thêm tham số')
     pipeline_log.setup()
     try:
         jobs[args.job]()
@@ -59,6 +62,11 @@ def _transform():
 def _marts():
     from pipeline.marts import run_marts
     run_marts()
+
+
+def _report(names):
+    from pipeline.report import run_report
+    run_report(names[0] if names else None)
 
 
 def _quality():

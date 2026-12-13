@@ -43,20 +43,19 @@ def km_text(meters):
     return f"{vn_num(meters / 1000)} km" if meters >= 100 else f"{int(round(meters))} m"
 
 
-def cell_tooltip(row):
-    ratio = row["speed_ratio"]
-    parts = [f"{km_text(row['road_m'])} đường"]
-    if row["jam_m"] >= 1:
-        parts.append(f"{km_text(row['jam_m'])} đang kẹt")
-    if row["closed_m"] >= 1:
-        parts.append(f"{km_text(row['closed_m'])} đang đóng")
-    return pd.Series({
+def cell_tooltips(cells):
+    """Tooltip của mọi ô, tính theo cột (vài nghìn ô mỗi lần làm mới: apply từng dòng chậm gấp nhiều lần)."""
+    def extra(col, label):
+        return cells[col].map(lambda m: f" · {km_text(m)} {label}" if m >= 1 else "")
+
+    ratio = cells["speed_ratio"]
+    return pd.DataFrame({
         "tip_title": "Khu vực ~0,1 km²",
-        "tip_1": "Mọi đoạn đường đang đóng" if pd.isna(ratio)
-                 else f"Xe chạy {ratio:.0%} tốc độ bình thường",
-        "tip_2": " · ".join(parts),
-        "tip_3": f"TomTom (toàn nội thành) · cập nhật {vn_time(row['record_time'])}",
-    })
+        "tip_1": ratio.map(lambda r: "Mọi đoạn đường đang đóng" if pd.isna(r)
+                           else f"Xe chạy {r:.0%} tốc độ bình thường"),
+        "tip_2": cells["road_m"].map(km_text) + " đường" + extra("jam_m", "đang kẹt") + extra("closed_m", "đang đóng"),
+        "tip_3": f"TomTom (toàn nội thành) · cập nhật {vn_time(cells['record_time'].max())}",
+    }, index=cells.index)
 
 
 def grid_layer(cells):
@@ -64,7 +63,7 @@ def grid_layer(cells):
     cells = grid.with_hex(cells)
     cells["color"] = [
         (CLOSED_RGB if pd.isna(r) else ratio_to_rgb(r)) + [a] for r, a in zip(cells["speed_ratio"], cells["alpha"])]
-    cells[TIP_FIELDS] = cells.apply(cell_tooltip, axis=1)
+    cells[TIP_FIELDS] = cell_tooltips(cells)
     return pdk.Layer("H3HexagonLayer", cells[["hex", "color"] + TIP_FIELDS], get_hexagon="hex",
                      get_fill_color="color", extruded=False, stroked=False, pickable=True,
                      auto_highlight=True, highlight_color=[255, 255, 255, 80])
@@ -133,9 +132,9 @@ def render(current):
     no_shape["lon"] = no_shape["road_name"].map(lambda r: ALL_ROADS[r][1])
 
     with st.container(horizontal=True, gap="large"):
-        show_grid = st.toggle("Hiện toàn bộ nội thành", value=True,
+        show_grid = st.toggle("Hiện toàn bộ nội thành", value=True, key="map_grid",
                               help="Mọi con đường trong khoảng Vành đai 3 (TomTom), gom theo ô lục giác ~0,1 km²")
-        show_incidents = st.toggle("Hiện sự cố giao thông", value=True)
+        show_incidents = st.toggle("Hiện sự cố giao thông", value=True, key="map_incidents")
 
     # Viền tối dưới đường màu giúp tuyến đường nổi trên nền bản đồ.
     # Chỉ gửi các cột cần vẽ sang trình duyệt (pydeck hiểu chuỗi là biểu thức, nên
