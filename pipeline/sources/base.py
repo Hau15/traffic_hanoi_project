@@ -19,14 +19,25 @@ class FlowSource(Protocol):
         ...
 
 
-def get_json(url, params, timeout=TIMEOUT_S):
-    """GET và trả về JSON; mọi lỗi mạng/HTTP thành SourceError đã che API key (bỏ traceback gốc có URL)."""
+def _get(url, params, timeout, ok=(200,)):
+    """GET; mọi lỗi mạng/HTTP thành SourceError đã che API key (bỏ traceback gốc có URL)."""
     try:
         response = requests.get(url, params=params, timeout=timeout)
     except requests.RequestException as e:
         raise SourceError(f"lỗi kết nối: {redact(e)}") from None
-    if response.status_code != 200:
+    if response.status_code not in ok:
         raise SourceError(f"HTTP {response.status_code}: {redact(response.text[:200])}")
+    return response
+
+
+def get_bytes(url, params, timeout=TIMEOUT_S):
+    """GET dữ liệu nhị phân (vd. vector tile). 204 No Content (tile không có đường nào) -> b""."""
+    return _get(url, params, timeout, ok=(200, 204)).content
+
+
+def get_json(url, params, timeout=TIMEOUT_S):
+    """GET và trả về JSON (lỗi -> SourceError như _get)."""
+    response = _get(url, params, timeout)
     try:
         return response.json()
     except ValueError:

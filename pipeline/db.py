@@ -81,6 +81,21 @@ def ensure_schema(cur):
             updated_at DATETIME NOT NULL
         )
     """)
+    # Giao thông toàn thành phố theo ô lục giác H3 (xem pipeline/sources/tomtom_tiles.py), mỗi lần chạy
+    # một dòng cho mỗi ô có đường. Chiều dài tính bằng mét; khóa chính bắt đầu bằng record_time để lọc
+    # theo khoảng thời gian nhanh.
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS fact_cell_flow (
+            record_time DATETIME NOT NULL,
+            source VARCHAR(16) NOT NULL,
+            h3_cell BIGINT UNSIGNED NOT NULL,
+            road_m SMALLINT UNSIGNED NOT NULL,
+            closed_m SMALLINT UNSIGNED NOT NULL,
+            jam_m SMALLINT UNSIGNED NOT NULL,
+            speed_ratio FLOAT NULL,
+            PRIMARY KEY (record_time, source, h3_cell)
+        )
+    """)
     # Thống kê theo ngày/tuần/tháng/năm trên dashboard lọc fact_flow theo khoảng thời gian
     if _table_exists(cur, "fact_flow"):
         _add_index_if_missing(cur, "fact_flow", "idx_flow_time", "record_time")

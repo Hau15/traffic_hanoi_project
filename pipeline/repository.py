@@ -37,6 +37,29 @@ def save_incidents(cur, incidents, record_time):
           for i in incidents])
 
 
+MAX_SMALLINT = 65_535
+
+
+def save_cell_flow(cur, cells, source, record_time):
+    """Mỗi ô H3 một dòng; bỏ ô chỉ có mẩu đường dưới 1 m (rìa ô)."""
+    def m(value):
+        return min(round(value), MAX_SMALLINT)
+    rows = [(record_time, source, c.cell, m(c.road_m), m(c.closed_m), m(c.jam_m),
+             None if c.speed_ratio is None else round(c.speed_ratio, 3))
+            for c in cells if c.road_m >= 1]
+    if rows:
+        cur.executemany("""
+            INSERT INTO fact_cell_flow (record_time, source, h3_cell, road_m, closed_m, jam_m, speed_ratio)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+        """, rows)
+    return len(rows)
+
+
+def latest_cell_flow_time(cur, source):
+    cur.execute("SELECT MAX(record_time) FROM fact_cell_flow WHERE source = %s", (source,))
+    return cur.fetchone()[0]
+
+
 def latest_flow_times(cur):
     """{tuyến: thời điểm đo gần nhất} trong fact_flow."""
     cur.execute("SELECT road_name, MAX(record_time) FROM fact_flow GROUP BY road_name")

@@ -107,10 +107,12 @@ flowchart LR
         FlowScript["pipeline tomtom-flow"]
         IncidentScript["pipeline incidents"]
         HereScript["pipeline here-flow"]
+        TileScript["pipeline tomtom-tiles"]
     end
 
     subgraph Storage["Lưu trữ MySQL 8.0"]
         FlowTable[("fact_flow")]
+        CellTable[("fact_cell_flow<br/>(ô H3)")]
         RawIncident[("traffic_incidents")]
         Dimensions[("dim_time<br/>dim_location")]
         TrafficFact[("fact_traffic")]
@@ -126,8 +128,11 @@ flowchart LR
     AF -. "lập lịch song song" .-> FlowScript
     AF -. "lập lịch song song" .-> HereScript
     AF -. "lập lịch song song" .-> IncidentScript
+    AF -. "lập lịch song song" .-> TileScript
     FlowScript --> FlowTable
     HereScript --> FlowTable
+    TTFlow --> TileScript
+    TileScript --> CellTable
     IncidentScript --> RawIncident
     RawIncident --> Transform
     IncidentScript -. "xong thì chạy" .-> Transform
@@ -197,7 +202,7 @@ docker compose up -d --build
 
 Thông tin kết nối được đọc từ các biến `DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` trong `.env` (mặc định `localhost`, `root`/`root`, `traffic_db`). Tất cả script dùng chung cấu hình này qua `config.py`.
 
-Khi chạy bằng Compose, MySQL tự tạo toàn bộ bảng từ `db/init.sql` ở lần khởi động đầu tiên (volume trống). File này được sinh từ database đang chạy (`SHOW CREATE TABLE`). Pipeline cũng tự tạo/bổ sung `traffic_incidents`, `road_geometry`, `etl_state` và cột `lat`/`lon` nếu còn thiếu (`pipeline/db.py`).
+Khi chạy bằng Compose, MySQL tự tạo toàn bộ bảng từ `db/init.sql` ở lần khởi động đầu tiên (volume trống). File này được sinh từ database đang chạy (`SHOW CREATE TABLE`). Pipeline cũng tự tạo/bổ sung `traffic_incidents`, `road_geometry`, `etl_state`, `fact_cell_flow` và cột `lat`/`lon` nếu còn thiếu (`pipeline/db.py`).
 
 Với MySQL có sẵn ngoài Compose, tạo bảng bằng:
 
@@ -209,7 +214,7 @@ mysql -uroot -p traffic_db < db/init.sql
 
 Các script cần API key tương ứng:
 
-- `tomtom-flow`, `incidents`: `TOMTOM_API_KEY` (TomTom Traffic API).
+- `tomtom-flow`, `tomtom-tiles`, `incidents`: `TOMTOM_API_KEY` (TomTom Traffic API).
 - `here-flow`: `HERE_API_KEY` (HERE Traffic API v7).
 - `transform`, `quality`, `rename-road` không cần key.
 
@@ -243,6 +248,7 @@ Mỗi bước của pipeline là một job, chạy từ thư mục dự án:
 ```bash
 python -m pipeline tomtom-flow   # tốc độ 12 tuyến từ TomTom
 python -m pipeline here-flow     # tốc độ 5 tuyến từ HERE
+python -m pipeline tomtom-tiles  # mọi con đường nội thành (TomTom Vector Flow Tiles) theo ô H3
 python -m pipeline incidents     # sự cố toàn Hà Nội từ TomTom
 python -m pipeline transform     # nạp sự cố mới vào Star Schema
 python -m pipeline quality       # kiểm tra tuyến nào lâu không có dữ liệu
@@ -299,14 +305,15 @@ DAG `hanoi_traffic_master_pipeline` được định nghĩa trong `airflow/dags/
 
 ```text
 ingest_tomtom_flow        ─────────────────────────┐
-ingest_here_flow          ─────────────────────────┼──► check_data_quality
+ingest_here_flow          ─────────────────────────┤
+ingest_tomtom_tiles       ─────────────────────────┼──► check_data_quality
 ingest_tomtom_incidents ──► transform_incidents ───┘
 ```
 
 - Mỗi task chạy `python -m pipeline <job>`. Khi chạy bằng Compose, task chạy code trong `/opt/project` (thư mục dự án gắn vào container, chỉ đọc) bằng Python của image Airflow. Khi chạy Airflow trên máy, task dùng Python trong `venv/` của dự án. Có thể ghi đè bằng biến `TRAFFIC_PROJECT_DIR` và `TRAFFIC_PYTHON`.
 - Mỗi task có giới hạn 5 phút.
 - Job báo lỗi (exit code 1) khi gặp lỗi DB, khi API sự cố lỗi, hoặc khi **không tuyến nào** lấy được tốc độ (ví dụ key hết hạn). Lỗi lẻ tẻ ở một vài tuyến chỉ được ghi cảnh báo. Task lỗi được Airflow chạy lại 1 lần sau 5 phút.
-- `check_data_quality` chạy cả khi task trước lỗi, và báo đỏ khi có tuyến (trong `roads.py`) **quá 30 phút** không có dữ liệu mới hoặc chưa từng có dữ liệu. Một lần lỗi lẻ do mạng không làm task này đỏ.
+- `check_data_quality` chạy cả khi task trước lỗi, và báo đỏ khi có tuyến (trong `roads.py`), sự cố hoặc lưới toàn thành phố **quá 30 phút** không có dữ liệu mới hoặc chưa từng có dữ liệu. Một lần lỗi lẻ do mạng không làm task này đỏ.
 - API key trong thông báo lỗi được thay bằng `***` trước khi ghi vào log.
 - `transform` chạy tăng dần: chỉ xử lý các dòng `traffic_incidents` có `id` lớn hơn mốc trong bảng `etl_state`; việc nạp dữ liệu và cập nhật mốc nằm trong cùng một transaction.
 
@@ -328,6 +335,7 @@ curl -u admin:$AIRFLOW_ADMIN_PASSWORD -X POST -H 'Content-Type: application/json
 | Bảng | Mục đích |
 |---|---|
 | `fact_flow` | Lịch sử tốc độ, tốc độ thông thoáng và thời gian di chuyển theo tuyến đường. |
+| `fact_cell_flow` | Giao thông toàn nội thành theo ô lục giác H3 (cạnh ~200 m), mỗi 10 phút: chiều dài đường có dữ liệu, đang đóng, đang kẹt (mét) và tỉ lệ tốc độ hiện tại / lúc đường vắng. Nguồn: TomTom Vector Flow Tiles, 49 tile mỗi lần (hạn mức tile riêng 50.000/ngày). |
 | `traffic_incidents` | Dữ liệu sự cố thô lấy từ TomTom. |
 | `dim_time` | Chiều thời gian dùng để phân tích sự cố. |
 | `dim_location` | Chiều tuyến đường/vị trí dùng để phân tích sự cố. |

@@ -6,6 +6,7 @@ Quy tắc lỗi (viết MỘT lần ở đây, mọi nguồn đều theo):
 - Lỗi database: dừng ngay, không ghi gì (rollback).
 """
 import logging
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -64,6 +65,52 @@ def run_flow_ingest(source):
     if not result.saved:
         raise RuntimeError(f"{source.name}: không lấy được tuyến nào ({len(result.failed)} lỗi API, "
                            f"{len(result.no_data)} không có dữ liệu)")
+    return result
+
+
+TILE_WORKERS = 4  # số tile tải song song: đủ nhanh (49 tile trong vài giây) mà không dồn dập API
+
+
+def collect_cells(source, workers=TILE_WORKERS):
+    """Nguồn theo vùng (vd. TomTomTileSource): tải song song mọi vùng, cộng các ô H3 trùng nhau giữa
+    các vùng (ô nằm trên ranh giới hai tile). Một vùng lỗi chỉ để lại khoảng trống, không dừng cả lần chạy.
+    Trả về (list CellFlow, IngestResult theo vùng)."""
+    cells, result = {}, IngestResult()
+    with ThreadPoolExecutor(workers) as pool:
+        futures = {pool.submit(source.fetch, area): area for area in source.tiles}
+        for future in as_completed(futures):
+            area = futures[future]
+            try:
+                part = future.result()
+            except SourceError as e:
+                log.warning("%s · vùng %s: %s", source.name, area, e)
+                result.failed.append(area)
+                continue
+            for cell, flow in part.items():
+                if cell in cells:
+                    cells[cell].merge(flow)
+                else:
+                    cells[cell] = flow
+            (result.saved if part else result.no_data).append(area)
+    return list(cells.values()), result
+
+
+def run_cell_ingest(source):
+    record_time = now()
+    cells, result = collect_cells(source)
+    total = len(source.tiles)
+    if not cells:
+        raise RuntimeError(f"{source.name}: không có dữ liệu ({len(result.failed)}/{total} vùng lỗi API, "
+                           f"{len(result.no_data)} vùng trống)")
+    with db.connect() as (_, cur):
+        db.ensure_schema(cur)
+        n = repository.save_cell_flow(cur, cells, source.source, record_time)
+    road_km = sum(c.road_m for c in cells) / 1000
+    log.info("%s: đã ghi %d ô H3 (%.0f km đường) từ %d/%d vùng lúc %s",
+             source.name, n, road_km, len(result.saved), total, record_time)
+    if result.failed:
+        log.warning("%s: %d vùng lỗi API, bản đồ lần này có khoảng trống: %s",
+                    source.name, len(result.failed), sorted(result.failed))
     return result
 
 

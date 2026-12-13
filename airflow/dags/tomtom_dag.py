@@ -46,6 +46,8 @@ with DAG(
     # Luồng tốc độ (fact_flow): chạy song song, độc lập
     tomtom_flow = run_job("ingest_tomtom_flow", "tomtom-flow")
     here_flow = run_job("ingest_here_flow", "here-flow")
+    # Toàn thành phố theo ô H3 (fact_cell_flow): hạn mức tile riêng, không ảnh hưởng 2 task trên
+    tomtom_tiles = run_job("ingest_tomtom_tiles", "tomtom-tiles")
 
     # Luồng sự cố: lấy dữ liệu thô rồi nạp vào star schema (fact_traffic)
     tomtom_incidents = run_job("ingest_tomtom_incidents", "incidents")
@@ -55,4 +57,4 @@ with DAG(
     # Kiểm tra cuối: chạy cả khi task trước lỗi (all_done), báo đỏ nếu có tuyến lâu không có dữ liệu.
     # Không thử lại: dữ liệu thiếu thì chạy lại ngay cũng không khác.
     quality = run_job("check_data_quality", "quality", trigger_rule=TriggerRule.ALL_DONE, retries=0)
-    [tomtom_flow, here_flow, transform] >> quality
+    [tomtom_flow, here_flow, tomtom_tiles, transform] >> quality

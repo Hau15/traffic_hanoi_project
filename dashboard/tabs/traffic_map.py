@@ -1,11 +1,15 @@
-"""Tab Bản đồ: các tuyến tô màu theo tỉ lệ tốc độ, kèm điểm sự cố; rê chuột để xem chi tiết."""
+"""Tab Bản đồ: lưới toàn nội thành (ô H3) và các tuyến tô màu theo tỉ lệ tốc độ, kèm điểm sự cố;
+rê chuột để xem chi tiết."""
+from datetime import datetime, timedelta
+
 import pandas as pd
 import pydeck as pdk
 import streamlit as st
 
+from analytics import grid
 from analytics.incidents import MAGNITUDE
 from dashboard import data
-from dashboard.format import vn_time
+from dashboard.format import vn_num, vn_time
 from dashboard.theme import GRADIENT, INCIDENT_RGB, ratio_to_rgb
 from roads import ALL_ROADS, HANOI_CENTER
 
@@ -31,6 +35,56 @@ def road_tooltip(row):
     })
 
 
+GRID_STALE_AFTER = timedelta(minutes=30)
+CLOSED_RGB = [120, 120, 120]   # ô mà mọi đoạn đường đang đóng: không có tốc độ
+
+
+def km_text(meters):
+    return f"{vn_num(meters / 1000)} km" if meters >= 100 else f"{int(round(meters))} m"
+
+
+def cell_tooltip(row):
+    ratio = row["speed_ratio"]
+    parts = [f"{km_text(row['road_m'])} đường"]
+    if row["jam_m"] >= 1:
+        parts.append(f"{km_text(row['jam_m'])} đang kẹt")
+    if row["closed_m"] >= 1:
+        parts.append(f"{km_text(row['closed_m'])} đang đóng")
+    return pd.Series({
+        "tip_title": "Khu vực ~0,1 km²",
+        "tip_1": "Mọi đoạn đường đang đóng" if pd.isna(ratio)
+                 else f"Xe chạy {ratio:.0%} tốc độ bình thường",
+        "tip_2": " · ".join(parts),
+        "tip_3": f"TomTom (toàn nội thành) · cập nhật {vn_time(row['record_time'])}",
+    })
+
+
+def grid_layer(cells):
+    """Lớp lục giác: màu theo tỉ lệ tốc độ, độ đậm theo lượng đường trong ô (ô ít đường = dữ liệu thưa)."""
+    cells = grid.with_hex(cells)
+    cells["color"] = [
+        (CLOSED_RGB if pd.isna(r) else ratio_to_rgb(r)) + [a] for r, a in zip(cells["speed_ratio"], cells["alpha"])]
+    cells[TIP_FIELDS] = cells.apply(cell_tooltip, axis=1)
+    return pdk.Layer("H3HexagonLayer", cells[["hex", "color"] + TIP_FIELDS], get_hexagon="hex",
+                     get_fill_color="color", extruded=False, stroked=False, pickable=True,
+                     auto_highlight=True, highlight_color=[255, 255, 255, 80])
+
+
+def render_city_summary(summary):
+    if summary is None:
+        st.caption("Chưa có dữ liệu toàn nội thành (job tomtom-tiles chưa chạy lần nào).")
+        return
+    ratio = "—" if summary.speed_ratio is None else f"{summary.speed_ratio:.0%}"
+    st.markdown(
+        f"**Toàn nội thành** ({vn_num(summary.road_km, 0)} km đường, cập nhật {vn_time(summary.record_time)}): "
+        f"xe chạy trung bình **{ratio}** tốc độ bình thường · **{vn_num(summary.jam_km, 0)} km** đang kẹt "
+        f"({summary.jam_share:.0%} chiều dài)"
+        + (f" · {vn_num(summary.closed_km)} km đang đóng" if summary.closed_km >= 0.1 else ""))
+    if datetime.now() - summary.record_time.to_pydatetime() > GRID_STALE_AFTER:
+        st.warning(f"Dữ liệu toàn nội thành đã cũ (lần cuối {vn_time(summary.record_time)}): "
+                   "xem task ingest_tomtom_tiles trong Airflow.")
+
+
 def incident_tooltip(row):
     delay = (f"Làm chậm thêm khoảng {max(1, round(row['delay'] / 60))} phút" if row["delay"]
              else "Chưa ước tính thời gian trễ")
@@ -42,9 +96,13 @@ def incident_tooltip(row):
     })
 
 
-def legend():
+def legend(show_grid):
     stops = ", ".join(f"rgb({r},{g},{b}) {(ratio - 0.25) / 0.75:.0%}" for ratio, (r, g, b) in GRADIENT)
     swatch = "display:inline-block;width:12px;height:12px;border-radius:50%;vertical-align:middle;margin-right:4px"
+    closed = ",".join(map(str, CLOSED_RGB))
+    grid_note = (f'<div><span style="{swatch};border-radius:2px;background:rgb({closed})"></span>Ô toàn đường đóng'
+                 '<br/><span style="opacity:.75">Ô lục giác nhạt = ít đường, dữ liệu thưa</span></div>'
+                 if show_grid else "")
     st.markdown(f"""
 <div style="display:flex;flex-wrap:wrap;gap:24px;align-items:center;font-size:0.85rem">
   <div>
@@ -55,6 +113,7 @@ def legend():
     <div style="opacity:.75">Tốc độ hiện tại so với khi đường vắng</div>
   </div>
   <div><span style="{swatch};background:rgb({','.join(map(str, INCIDENT_RGB))})"></span>Sự cố (to = trễ nhiều)</div>
+  {grid_note}
 </div>""", unsafe_allow_html=True)
 
 
@@ -73,14 +132,17 @@ def render(current):
     no_shape["lat"] = no_shape["road_name"].map(lambda r: ALL_ROADS[r][0])
     no_shape["lon"] = no_shape["road_name"].map(lambda r: ALL_ROADS[r][1])
 
-    show_incidents = st.toggle("Hiện sự cố giao thông", value=True)
+    with st.container(horizontal=True, gap="large"):
+        show_grid = st.toggle("Hiện toàn bộ nội thành", value=True,
+                              help="Mọi con đường trong khoảng Vành đai 3 (TomTom), gom theo ô lục giác ~0,1 km²")
+        show_incidents = st.toggle("Hiện sự cố giao thông", value=True)
 
     # Viền tối dưới đường màu giúp tuyến đường nổi trên nền bản đồ.
     # Chỉ gửi các cột cần vẽ sang trình duyệt (pydeck hiểu chuỗi là biểu thức, nên
     # độ rộng đặt bằng mét + width_min_pixels thay cho width_units="pixels").
     paths = paths[["path", "color"] + TIP_FIELDS]
     no_shape = no_shape[["lat", "lon", "color"] + TIP_FIELDS]
-    layers = [
+    road_layers = [
         pdk.Layer("PathLayer", paths, get_path="path", get_color=[40, 40, 40, 160],
                   get_width=40, width_min_pixels=9, cap_rounded=True, joint_rounded=True),
         pdk.Layer("PathLayer", paths, get_path="path", get_color="color", get_width=25,
@@ -91,25 +153,31 @@ def render(current):
                   get_line_color=[40, 40, 40], stroked=True, line_width_min_pixels=1,
                   get_radius=250, radius_min_pixels=6, pickable=True),
     ]
+    grid_layers, incident_layers = [], []
+    if show_grid:
+        cells = data.load_latest_cells()
+        render_city_summary(grid.city_summary(cells))
+        if not cells.empty:
+            grid_layers.append(grid_layer(cells))
     if show_incidents:
         inc = data.load_incident_points()
         if not inc.empty:
             inc[TIP_FIELDS] = inc.apply(incident_tooltip, axis=1)
             inc["radius"] = (inc["delay"].fillna(0).clip(lower=0) ** 0.5 * 12).clip(60, 600)
             inc = inc[["lat", "lon", "radius"] + TIP_FIELDS]
-            # Vẽ dưới cùng để chấm sự cố không che mất màu tuyến đường
-            layers.insert(0, pdk.Layer(
+            incident_layers.append(pdk.Layer(
                 "ScatterplotLayer", inc, get_position=["lon", "lat"], get_radius="radius",
                 radius_min_pixels=3, radius_max_pixels=14, get_fill_color=INCIDENT_RGB + [110],
                 get_line_color=[255, 255, 255], stroked=True, line_width_min_pixels=1, pickable=True))
 
     deck = pdk.Deck(
-        layers=layers,
+        # Thứ tự vẽ từ dưới lên: lưới nền -> chấm sự cố -> 17 tuyến (không bị che màu)
+        layers=grid_layers + incident_layers + road_layers,
         initial_view_state=pdk.ViewState(latitude=HANOI_CENTER[0], longitude=HANOI_CENTER[1], zoom=11.5),
         map_style="light",
         tooltip=TOOLTIP,
     )
     st.pydeck_chart(deck, width="stretch", height=560)
-    legend()
+    legend(show_grid)
     if not unknown.empty:
         st.caption("Chưa có tọa độ trong roads.py: " + ", ".join(unknown["road_name"]))

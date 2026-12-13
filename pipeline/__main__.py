@@ -10,6 +10,7 @@ def main(argv=None):
     jobs = {
         "tomtom-flow": lambda: _flow("tomtom"),
         "here-flow": lambda: _flow("here"),
+        "tomtom-tiles": _tiles,
         "incidents": _incidents,
         "transform": _transform,
         "quality": _quality,
@@ -36,6 +37,12 @@ def _flow(name):
     from pipeline.sources.here import HereFlowSource
     from pipeline.sources.tomtom import TomTomFlowSource
     run_flow_ingest(TomTomFlowSource() if name == "tomtom" else HereFlowSource())
+
+
+def _tiles():
+    from pipeline.ingest import run_cell_ingest
+    from pipeline.sources.tomtom_tiles import TomTomTileSource
+    run_cell_ingest(TomTomTileSource())
 
 
 def _incidents():
