@@ -1,9 +1,12 @@
-"""Số liệu của báo cáo tuần (pandas thuần): đầu vào là các bảng mart theo giờ (pipeline/marts.py).
+"""Số liệu của báo cáo ngày và báo cáo tuần (pandas thuần): đầu vào là các bảng mart theo giờ (pipeline/marts.py).
+
+Kỳ so sánh luôn lùi đúng 7 ngày: báo cáo tuần so với tuần trước, báo cáo ngày so với CÙNG THỨ tuần trước
+(thứ Bảy với thứ Bảy: so với hôm qua sẽ lẫn chênh lệch ngày thường / cuối tuần).
 
 Nguyên tắc để kết luận không sai khi dữ liệu đứt quãng (máy tắt):
 - Chỉ dùng những giờ có ít nhất MIN_HOUR_N/6 lần đo.
-- So với tuần trước CHỈ trên các khung giờ cả hai tuần đều có dữ liệu (như analytics.metrics.compare_periods).
-- Ghi rõ số ngày đủ dữ liệu; dưới MIN_RELIABLE_DAYS ngày thì báo cáo chỉ để tham khảo.
+- So với kỳ trước CHỈ trên các khung giờ cả hai kỳ đều có dữ liệu (như analytics.metrics.compare_periods).
+- Ghi rõ độ phủ dữ liệu; kỳ ít dữ liệu thì báo cáo ghi "chỉ để tham khảo".
 """
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -15,12 +18,18 @@ import pandas as pd
 from analytics import export, geo
 from analytics.metrics import compare_periods, per_road_stats, summarize, with_km
 
+DAY, WEEK = "day", "week"
+KIND_DAYS = {DAY: 1, WEEK: 7}
+COMPARE_BACK = timedelta(days=7)  # kỳ so sánh: tuần trước / cùng thứ tuần trước
+MAIN_FEED = "tomtom-flow"        # nguồn chính để đánh giá độ phủ
+
 PEAK_HOURS = (7, 8, 16, 17, 18)  # giờ cao điểm: 7–9h và 16–19h
 RELIABLE = 0.9                   # ngày có độ phủ nguồn chính >= 90% là ngày đủ dữ liệu
 MIN_RELIABLE_DAYS = 4            # tuần có ít hơn ngần này ngày đủ dữ liệu: chỉ để tham khảo
+MIN_DAY_COVERAGE = 0.75          # báo cáo ngày: dưới 75% số lần đo (vd. máy tắt cả buổi sáng) thì chỉ để tham khảo
 MIN_HOUR_N = 3                   # giờ có ít hơn 3/6 lần đo thì bỏ
 HOTSPOT_MIN_ROAD_M = 300         # ô có quá ít đường (vài chục mét ngõ) thì không xếp hạng
-HOTSPOT_MIN_HOURS = 3            # ô phải có dữ liệu ở ít nhất ngần này giờ cao điểm trong tuần
+HOTSPOT_MIN_HOURS = 3            # ô phải có dữ liệu ở ít nhất ngần này giờ cao điểm trong kỳ
 NEAR_ROAD_M = 500                # điểm nóng cách một tuyến theo dõi không quá ngần này mét thì ghi "gần tuyến"
 TOP_HOTSPOTS = 10
 
@@ -30,42 +39,56 @@ def week_start(day):
     return day - timedelta(days=day.weekday())
 
 
-def last_complete_week(today):
-    """Thứ Hai của tuần gần nhất đã kết thúc (chạy sáng thứ Hai -> tuần vừa qua)."""
-    return week_start(today) - timedelta(days=7)
+def period_start(kind, day):
+    return week_start(day) if kind == WEEK else day
+
+
+def last_complete(kind, today):
+    """Kỳ gần nhất đã kết thúc: hôm qua / tuần trước (chạy sáng thứ Hai -> tuần vừa qua)."""
+    return week_start(today) - timedelta(days=7) if kind == WEEK else today - timedelta(days=1)
 
 
 @dataclass
-class WeeklyData:
-    """Dữ liệu đầu vào cho một tuần, đọc từ mart (pipeline/report.py)."""
+class ReportData:
+    """Dữ liệu đầu vào cho một kỳ, đọc từ mart (pipeline/report.py)."""
+    kind: str
     start: date
-    road: pd.DataFrame            # mart_road_hourly của tuần, dạng bảng `h` (xem analytics.metrics)
-    prev_road: pd.DataFrame       # như trên, tuần trước
-    cells: pd.DataFrame           # mart_cell_hourly của tuần (day, hour, h3_cell, n, *_m_sum)
-    incidents: pd.DataFrame       # mart_incident_hourly của tuần (day, hour, batches, *_sum)
+    road: pd.DataFrame            # mart_road_hourly của kỳ, dạng bảng `h` (xem analytics.metrics)
+    prev_road: pd.DataFrame       # như trên, kỳ so sánh
+    cells: pd.DataFrame           # mart_cell_hourly của kỳ (day, hour, h3_cell, n, *_m_sum)
+    incidents: pd.DataFrame       # mart_incident_hourly của kỳ (day, hour, batches, *_sum)
     prev_incidents: pd.DataFrame
-    coverage: pd.DataFrame        # v_coverage_daily của tuần: day, feed, completeness
+    coverage: pd.DataFrame        # v_coverage_daily của kỳ: day, feed, completeness
     lengths: pd.Series            # độ dài đoạn đo (km) theo tuyến
     paths: pd.DataFrame           # hình dạng các tuyến: road_name, path
 
 
 @dataclass
-class WeeklyReport:
+class Report:
+    kind: str
     start: date
-    end: date                     # Chủ nhật (tính cả ngày đó)
-    coverage: pd.DataFrame        # nguồn × 7 ngày, giá trị 0–1
+    end: date                     # ngày cuối của kỳ (tính cả ngày đó)
+    coverage: pd.DataFrame        # nguồn × ngày, giá trị 0–1
+    main_coverage: float          # độ phủ trung bình của nguồn chính trong kỳ
     good_days: int
     peak: dict | None             # summarize() giờ cao điểm: delay (phút TB mỗi tuyến), hours, n
-    peak_change: float | None     # so với tuần trước trên giờ cao điểm chung (phút)
+    peak_change: float | None     # so với kỳ trước trên giờ cao điểm chung (phút)
     common_peak_hours: list
     worst_hour: tuple | None      # (giờ, phút chậm thêm TB) tệ nhất trong ngày
+    hourly: pd.DataFrame          # theo giờ trong ngày: delay (phút TB mỗi tuyến), incidents (sự cố cùng lúc)
     roads: pd.DataFrame           # mỗi tuyến một dòng, tệ nhất trước
     hotspots: pd.DataFrame        # ô H3 kẹt nhiều nhất giờ cao điểm
     incidents: dict | None
 
     @property
+    def prev_start(self):
+        return self.start - COMPARE_BACK
+
+    @property
     def reliable(self):
-        return self.good_days >= MIN_RELIABLE_DAYS
+        if self.kind == WEEK:
+            return self.good_days >= MIN_RELIABLE_DAYS
+        return self.main_coverage >= MIN_DAY_COVERAGE
 
 
 def reliable_hours(h):
@@ -73,7 +96,7 @@ def reliable_hours(h):
 
 
 def road_changes(cur, prev):
-    """Phút chậm thêm (giờ cao điểm) tuần này trừ tuần trước, mỗi tuyến chỉ so trên khung giờ chung."""
+    """Phút chậm thêm (giờ cao điểm) kỳ này trừ kỳ so sánh, mỗi tuyến chỉ so trên khung giờ chung."""
     keys = ["road_name", "hour"]
     c = cur.groupby(keys)[["delay_sum", "n"]].sum()
     p = prev.groupby(keys)[["delay_sum", "n"]].sum()
@@ -85,7 +108,7 @@ def road_changes(cur, prev):
 
 
 def road_table(h, prev):
-    """Mỗi tuyến: phút chậm thêm giờ cao điểm, giờ nên tránh / nên đi, số giờ ùn tắc, thay đổi so với tuần trước."""
+    """Mỗi tuyến: phút chậm thêm giờ cao điểm, giờ nên tránh / nên đi, số giờ ùn tắc, thay đổi so với kỳ so sánh."""
     if h.empty:
         return pd.DataFrame()
     min_days = 2 if h["day"].nunique() >= 2 else 1
@@ -125,7 +148,7 @@ def hotspots(cells, paths, top=TOP_HOTSPOTS):
 
 
 def incident_stats(inc, prev):
-    """Số sự cố đang diễn ra cùng lúc (trung bình), giờ nhiều nhất, thay đổi so với tuần trước (giờ chung)."""
+    """Số sự cố đang diễn ra cùng lúc (trung bình), giờ nhiều nhất, thay đổi so với kỳ so sánh (giờ chung)."""
     if inc.empty or inc["batches"].sum() == 0:
         return None
     b = inc["batches"].sum()
@@ -143,29 +166,44 @@ def incident_stats(inc, prev):
     return out
 
 
+def hourly_profile(h, inc):
+    """Phút chậm thêm TB mỗi tuyến và số sự cố cùng lúc, theo giờ trong ngày (chỉ giờ có dữ liệu)."""
+    delay = incidents = pd.Series(dtype=float)
+    if not h.empty:
+        g = h.groupby("hour")[["delay_sum", "n"]].sum()
+        delay = g["delay_sum"] / g["n"]
+    if not inc.empty:
+        i = inc.groupby("hour")[["incidents_sum", "batches"]].sum()
+        incidents = i["incidents_sum"] / i["batches"]
+    out = pd.concat({"delay": delay, "incidents": incidents}, axis=1)
+    out.index = out.index.astype(int)
+    return out.sort_index()
+
+
 def build(data):
-    end = data.start + timedelta(days=6)
+    end = data.start + timedelta(days=KIND_DAYS[data.kind] - 1)
     coverage = export.coverage_matrix(data.coverage, data.start, end)
     h = with_km(reliable_hours(data.road), data.lengths)
     prev = with_km(reliable_hours(data.prev_road), data.lengths)
     peak_h, prev_peak = h[h["hour"].isin(PEAK_HOURS)], prev[prev["hour"].isin(PEAK_HOURS)]
     cmp = compare_periods(peak_h, prev_peak) if not peak_h.empty and not prev_peak.empty else None
+    inc, prev_inc = reliable_batches(data.incidents), reliable_batches(data.prev_incidents)
 
-    worst = None
-    if not h.empty:
-        hourly = h.groupby("hour").agg(d=("delay_sum", "sum"), n=("n", "sum"))
-        hourly = hourly["d"] / hourly["n"]
-        worst = (int(hourly.idxmax()), float(hourly.max()))
+    hourly = hourly_profile(h, inc)
+    delays = hourly["delay"].dropna()
+    worst = (int(delays.idxmax()), float(delays.max())) if len(delays) else None
+    main = coverage.loc[MAIN_FEED] if MAIN_FEED in coverage.index else pd.Series(dtype=float)
 
-    return WeeklyReport(
-        start=data.start, end=end, coverage=coverage,
-        good_days=export.good_days(coverage, threshold=RELIABLE),
+    return Report(
+        kind=data.kind, start=data.start, end=end, coverage=coverage,
+        main_coverage=float(main.mean()) if len(main) else 0.0,
+        good_days=export.good_days(coverage, feed=MAIN_FEED, threshold=RELIABLE),
         peak=summarize(peak_h) if not peak_h.empty else None,
         peak_change=cmp.delay_change if cmp else None,
         common_peak_hours=cmp.common_hours if cmp else [],
-        worst_hour=worst, roads=road_table(h, prev),
+        worst_hour=worst, hourly=hourly, roads=road_table(h, prev),
         hotspots=hotspots(data.cells, data.paths),
-        incidents=incident_stats(reliable_batches(data.incidents), reliable_batches(data.prev_incidents)),
+        incidents=incident_stats(inc, prev_inc),
     )
 
 

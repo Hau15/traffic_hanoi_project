@@ -10,20 +10,21 @@ from airflow.operators.bash import BashOperator
 PROJECT_DIR = os.getenv("TRAFFIC_PROJECT_DIR", str(Path(__file__).resolve().parents[2]))
 PYTHON = os.getenv("TRAFFIC_PYTHON", f"{PROJECT_DIR}/venv/bin/python")
 
-# Báo cáo tuần (pipeline/report.py) cho tuần vừa kết thúc: 7h sáng thứ Hai giờ Việt Nam.
-# Máy tắt lúc đó thì Airflow chạy bù một lần khi bật lại (catchup=False: chỉ lần gần nhất).
+# Báo cáo ngày (hôm qua) và báo cáo tuần (tuần vừa qua): 0h20 mỗi đêm giờ Việt Nam.
+# Máy tắt lúc đó thì Airflow chạy bù một lần khi bật lại (catchup=False), và job report tự tạo bù mọi
+# ngày / tuần còn thiếu báo cáo, nên tắt máy nhiều ngày cũng không sót.
 with DAG(
-    "hanoi_traffic_weekly_report",
-    description="Báo cáo tuần giao thông Hà Nội (lưu vào bảng report_weekly, xem ở tab Báo cáo tuần)",
+    "hanoi_traffic_reports",
+    description="Báo cáo ngày và tuần giao thông Hà Nội (bảng reports, xem ở tab Báo cáo của dashboard)",
     start_date=pendulum.datetime(2026, 12, 1, tz="Asia/Ho_Chi_Minh"),
-    schedule="0 7 * * 1",
+    schedule="20 0 * * *",
     catchup=False,
     max_active_runs=1,
     default_args={"owner": "airflow", "retries": 2, "retry_delay": timedelta(minutes=10)},
 ) as dag:
     BashOperator(
-        task_id="build_weekly_report",
-        # Làm mới mart trước để báo cáo có đủ những giờ cuối cùng của tuần
+        task_id="build_reports",
+        # Làm mới mart trước để báo cáo có đủ những giờ cuối cùng của ngày
         bash_command=f"cd {PROJECT_DIR} && {PYTHON} -m pipeline marts && {PYTHON} -m pipeline report",
         execution_timeout=timedelta(minutes=10),
     )

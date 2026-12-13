@@ -130,16 +130,17 @@ def load_view(view, start, end, min_completeness=0.0):
 
 @st.cache_data(ttl=300)
 def load_report_list():
-    """Các báo cáo tuần đã tạo (mới nhất trước); bảng rỗng nếu job report chưa chạy lần nào."""
+    """Các báo cáo ngày / tuần đã tạo (mới nhất trước); bảng rỗng nếu job report chưa chạy lần nào."""
     try:
-        return query("SELECT week_start, generated_at, good_days FROM report_weekly ORDER BY week_start DESC")
+        return query("""SELECT kind, period_start, generated_at, coverage, good_days, reliable FROM reports
+                        ORDER BY period_start DESC""")
     except (mysql.connector.Error, pd.errors.DatabaseError):
-        return pd.DataFrame(columns=["week_start", "generated_at", "good_days"])
+        return pd.DataFrame(columns=["kind", "period_start", "generated_at", "coverage", "good_days", "reliable"])
 
 
 @st.cache_data(ttl=300)
-def load_report(week_start):
-    df = query("SELECT markdown FROM report_weekly WHERE week_start = %s", (week_start,))
+def load_report(kind, period_start):
+    df = query("SELECT markdown FROM reports WHERE kind = %s AND period_start = %s", (kind, period_start))
     return df["markdown"].iloc[0] if not df.empty else None
 
 
@@ -187,16 +188,6 @@ def load_hourly(start, end):
     h["day"] = pd.to_datetime(h["day"])
     h["weekend"] = h["day"].dt.day_of_week >= 5
     return h
-
-
-@st.cache_data(ttl=60)
-def load_raw(start, end):
-    """Từng lần đo trong khoảng (dùng cho biểu đồ đường của kỳ ngắn)."""
-    return query("""
-        SELECT road_name, record_time, current_speed, free_flow_speed
-        FROM fact_flow
-        WHERE record_time >= %s AND record_time < %s AND free_flow_speed > 0
-    """, (start, end))
 
 
 @st.cache_data(ttl=300)
