@@ -1,44 +1,32 @@
 from datetime import date
 
+import pandas as pd
 import pytest
 
-from analytics import heatmap, metrics, periods
+from analytics import heatmap, metrics
 from tests.conftest import hourly_row, make_hourly
 
 
-@pytest.mark.parametrize("period, expected", [
-    (periods.standard_period("Ngày", date(2026, 12, 1)), ["Giờ"]),
-    (periods.standard_period("Tuần", date(2026, 11, 23)), ["Giờ", "Ngày"]),
-    # Lỗi cũ: tuần vắt qua 2 tháng từng hiện thêm "Tháng" nhưng chỉ ra 1 cột
-    (periods.standard_period("Tuần", date(2026, 12, 1)), ["Giờ", "Ngày"]),
-    (periods.standard_period("Tháng", date(2026, 11, 1)), ["Giờ", "Ngày", "Tuần", "Thứ trong tuần"]),
-    (periods.standard_period("Năm", date(2026, 1, 1)), ["Giờ", "Tuần", "Tháng", "Thứ trong tuần"]),
-    (periods.custom_period(date(2026, 10, 20), date(2026, 12, 1)), heatmap.HEAT_COLUMNS),
-])
-def test_only_meaningful_column_types(period, expected):
-    assert heatmap.heat_column_options(period.start, period.end) == expected
+def test_timeline_joins_hours_of_consecutive_days(lengths):
+    h = metrics.with_km(make_hourly([hourly_row("A", "2026-12-12", 23, 20, 40),
+                                     hourly_row("A", "2026-12-13", 8, 30, 40, n=4)]), lengths)
+    tl = heatmap.timeline_grid(h, ["A", "B"], date(2026, 12, 12), date(2026, 12, 14))
+    assert tl.delay.shape == (2, 48)                              # 2 ngày × 24 giờ nối liền
+    assert tl.delay.loc["A", pd.Timestamp("2026-12-12 23:00")] == pytest.approx(6 * (60 / 20 - 60 / 40))
+    assert tl.n.loc["A", pd.Timestamp("2026-12-13 08:00")] == 4
+    assert tl.delay.loc["B"].isna().all() and tl.delay.notna().sum().sum() == 2  # giờ khác: không có dữ liệu
 
 
-# Tháng 11/2026 bắt đầu chủ nhật, kết thúc thứ 2 nên vắt qua 6 tuần (tính từ thứ 2)
-@pytest.mark.parametrize("column, n_columns", [("Giờ", 24), ("Ngày", 30), ("Tuần", 6), ("Thứ trong tuần", 7)])
-def test_columns_cover_whole_period(column, n_columns):
-    p = periods.standard_period("Tháng", date(2026, 11, 1))
-    _, keys, labels = heatmap.heat_columns(make_hourly([hourly_row("A", "2026-11-30", 18, 30, 60)]),
-                                           column, p.start, p.end)
-    assert len(keys) == len(labels) == n_columns
+def test_color_scale_ignores_outliers():
+    delay = pd.DataFrame([[1.0, 2.0, float("nan")], [3.0, 100.0, 2.0]])
+    assert 5 <= heatmap.scale_max(delay) < 100 and heatmap.scale_max(pd.DataFrame([[float("nan")]])) == 5
 
 
-def test_grid_marks_low_data_cells_and_filters_window(lengths):
-    p = periods.standard_period("Tuần", date(2026, 11, 23))
-    h = metrics.with_km(make_hourly([
-        hourly_row("A", "2026-11-23", 16, 30, 60), hourly_row("A", "2026-11-23", 17, 30, 60),  # đủ 2 giờ đo
-        hourly_row("A", "2026-11-24", 16, 30, 60),                                             # chỉ 1 giờ
-        hourly_row("A", "2026-11-24", 10, 5, 60),                                              # ngoài khung giờ
-    ]), lengths)
-    grid = heatmap.heat_grid(h, "Ngày", "Cao điểm chiều (16–19h)", ["A", "B"], p.start, p.end)
-    assert grid.delay.shape == (2, 7)
-    assert grid.delay.iloc[0, 0] == pytest.approx(6)
-    assert grid.low.iloc[0, 1] and grid.n_low == 1 and grid.delay.isna().iloc[0, 1]
-    assert grid.hours.iloc[0, 1] == 1  # giờ 10h ngoài khung không được tính
-    assert grid.delay.loc["B"].isna().all()  # tuyến không có dữ liệu vẫn có hàng
-    assert heatmap.color_max(grid) == pytest.approx(6)  # chỉ có 1 ô hiện số: 6 phút
+def test_timeline_by_day_averages_all_measurements_of_the_day(lengths):
+    h = metrics.with_km(make_hourly([hourly_row("A", "2026-12-12", 8, 30, 60, n=1),
+                                     hourly_row("A", "2026-12-12", 9, 60, 60, n=3)]), lengths)
+    tl = heatmap.timeline_grid(h, ["A", "B"], date(2026, 12, 11), date(2026, 12, 14), by_day=True)
+    assert list(tl.delay.columns) == list(pd.date_range("2026-12-11", periods=3, freq="D"))
+    assert tl.delay.loc["A", pd.Timestamp("2026-12-12")] == pytest.approx(6 / 4)  # 6 phút ở 1 trong 4 lần đo
+    assert tl.n.loc["A", pd.Timestamp("2026-12-12")] == 2  # 2 giờ có dữ liệu
+    assert tl.delay.loc["B"].isna().all()

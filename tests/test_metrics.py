@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from analytics import metrics, periods
+from analytics import metrics
 from tests.conftest import hourly_row, make_hourly
 
 
@@ -19,10 +19,10 @@ def test_with_minutes_delay_is_extra_time(lengths):
     assert (row.travel, row.normal, row.delay) == pytest.approx((12, 6, 6))
 
 
-def test_empty_period_after_day_type_filter_does_not_crash(lengths):
-    """Lỗi cũ: lọc "Cuối tuần" ở tuần chỉ có ngày thường làm bảng rỗng và with_km báo TypeError."""
-    h = make_hourly([hourly_row("A", "2026-11-30", 18, 30, 60)])  # thứ 2
-    empty = metrics.with_km(periods.by_day_type(h, periods.WEEKENDS), lengths)
+def test_empty_period_does_not_crash(lengths):
+    """Lỗi cũ: bảng gộp rỗng làm with_km báo TypeError."""
+    h = make_hourly([hourly_row("A", "2026-11-30", 18, 30, 60)])
+    empty = metrics.with_km(h[h["weekend"]], lengths)  # thứ 2: lọc cuối tuần ra bảng rỗng
     assert empty.empty and metrics.summarize(empty) is None
     assert metrics.summarize(metrics.with_km(make_hourly([]), lengths)) is None
 

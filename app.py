@@ -5,7 +5,7 @@ Cấu trúc:
   dashboard/  giao diện: data.py (SQL), charts.py, format.py, theme.py, tabs/ (mỗi tab một file)
 
 Chỉ tab đang mở mới chạy (tab "lười"); chỉ 3 tab tình hình hiện tại tự làm mới mỗi REFRESH, các tab
-phân tích (Lịch sử, Báo cáo tuần, Dữ liệu) không bị làm mới giữa lúc người dùng đang chọn.
+phân tích (Lịch sử, Báo cáo, Dữ liệu) không bị làm mới giữa lúc người dùng đang chọn.
 """
 from datetime import datetime, timedelta
 
@@ -21,10 +21,10 @@ st.set_page_config(page_title="Giao thông Hà Nội", layout="wide")  # lệnh 
 
 REFRESH = "60s"
 STALE_AFTER = timedelta(minutes=30)  # pipeline lấy dữ liệu mỗi 10 phút: quá 30 phút là đã lỡ 3 lần
-TABS = ["Tổng quan", "Bản đồ", "Sự cố", "Lịch sử", "Báo cáo tuần", "Dữ liệu"]
+TABS = ["Tổng quan", "Bản đồ", "Sự cố", "Lịch sử", "Báo cáo", "Dữ liệu"]
 # Tiền tố key của các widget cần giữ lựa chọn khi chuyển tab. KHÔNG thêm key của nút bấm / nút tải về:
 # Streamlit không cho gán giá trị cho nút.
-KEEP_STATE = ("period_", "history_metric", "heat_", "dataset_key", "range_", "strict_", "report_week",
+KEEP_STATE = ("period_", "dataset_key", "range_", "strict_", "report_kind", "report_pick_",
               "incident_levels", "incident_search", "map_")
 
 
@@ -76,7 +76,7 @@ header()
 # on_change="rerun": chỉ tab đang mở chạy code (tab.open); bind: tab đang mở nằm trên URL (?tab=...)
 tabs = dict(zip(TABS, st.tabs(TABS, key="tab", on_change="rerun", bind="query-params")))
 for name, render in [("Tổng quan", live_overview), ("Bản đồ", live_map), ("Sự cố", live_incidents),
-                     ("Lịch sử", history.render), ("Báo cáo tuần", reports.render), ("Dữ liệu", datasets.render)]:
+                     ("Lịch sử", history.render), ("Báo cáo", reports.render), ("Dữ liệu", datasets.render)]:
     if tabs[name].open:
         with tabs[name]:
             render()

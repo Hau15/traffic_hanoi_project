@@ -1,17 +1,13 @@
 """Dựng biểu đồ Plotly từ dữ liệu đã tính sẵn (analytics/). Không truy vấn dữ liệu ở đây."""
-import numpy as np
+import pandas as pd
 import plotly.graph_objects as go
 
 from analytics.export import FEED_LABELS
-from analytics.heatmap import color_max
+from analytics.heatmap import scale_max
+from analytics.periods import WEEKDAY_SHORT
 from analytics.metrics import SLOW_MIN
-from analytics.series import RESOLUTION
 from dashboard.format import fmt_min, vn_num
-from dashboard.theme import HEAT_COLORS, LOW_DATA_GREY, NO_DATA_GREY, ROAD_COLORS, ratio_to_rgb, rgb_hex
-
-PCT_METRIC = "% tốc độ bình thường"
-UNITS = {PCT_METRIC: "%", "Tốc độ (km/h)": " km/h"}  # còn lại là phút
-
+from dashboard.theme import HEAT_COLORS, NO_DATA_GREY, ratio_to_rgb, rgb_hex
 
 def delay_bar_chart(chart):
     """Thanh ngang: số phút chậm thêm của từng tuyến lúc này, màu theo tỉ lệ tốc độ như bản đồ.
@@ -36,59 +32,43 @@ def delay_bar_chart(chart):
     return fig
 
 
-def line_chart(series, average, roads, metric, kind):
-    """Diễn biến từng tuyến (màu cố định theo tuyến) và đường chấm trung bình các tuyến."""
-    unit = UNITS.get(metric, " phút")
-    fig = go.Figure()
-    for road in roads:
-        d = series[series["road_name"] == road]
-        fig.add_trace(go.Scatter(
-            x=d["t"], y=d[metric], name=road, mode="lines+markers", marker=dict(size=3), connectgaps=False,
-            line=dict(color=ROAD_COLORS.get(road)),
-            hovertemplate=f"<b>{road}</b><br>%{{x|%H:%M %d/%m}}: %{{y:.1f}}{unit}<extra></extra>"))
-    fig.add_trace(go.Scatter(
-        x=average["t"], y=average[metric], name="Trung bình các tuyến", mode="lines", connectgaps=False,
-        line=dict(color="#555", width=3, dash="dot"),
-        hovertemplate=f"<b>Trung bình các tuyến</b><br>%{{x|%H:%M %d/%m}}: %{{y:.1f}}{unit}<extra></extra>"))
-    if metric == PCT_METRIC:
-        fig.add_hline(y=50, line_dash="dot", line_color="#bbb", annotation_text="50% ùn tắc",
-                      annotation_position="bottom left")
-    fig.update_layout(
-        height=460, margin=dict(t=30, b=0, l=0, r=0), separators=",.",
-        title=dict(text=f"Mỗi điểm = {RESOLUTION[kind]}; đường bị ngắt ở khoảng không có dữ liệu", font=dict(size=13)),
-        xaxis=dict(tickformat="%H:%M\n%d/%m", title=""),
-        yaxis=dict(range=[0, 100] if unit == "%" else None, rangemode="tozero",
-                   ticksuffix="%" if unit == "%" else "", title=metric),
-        legend=dict(orientation="h", yanchor="top", y=-0.15, title_text=""))
-    return fig
+def timeline_chart(tl, view_start, view_end, by_day=False):
+    """Bản đồ nhiệt dòng thời gian: mở ra thấy [view_start, view_end), kéo trục ngang để xem kỳ khác.
 
-
-def heatmap_chart(grid):
-    """Bản đồ nhiệt phút chậm thêm từ analytics.heatmap.HeatGrid.
-
-    Ô xám nhạt (nền) = không có dữ liệu; ô xám đậm = có dưới MIN_CELL_HOURS giờ đo (không đủ để so sánh).
+    Theo giờ: vạch ngăn giữa các ngày, tên ngày phía trên. Theo ngày (tl từ timeline_grid(by_day=True)):
+    mỗi cột một ngày, vạch ngăn giữa các tuần, khoảng tuần phía trên.
     """
-    many = len(grid.labels) > 31  # quá nhiều cột thì bỏ số trong ô
-    info = np.dstack([grid.hours.values, grid.days.values])
+    cols = tl.delay.columns
+    step = pd.Timedelta(days=1) if by_day else pd.Timedelta(hours=1)
+    hover = ("<b>%{y}</b> · %{x|%d/%m/%Y}<br>chậm thêm TB %{z:.1f} phút<br>%{customdata:.0f} giờ có dữ liệu"
+             if by_day else
+             "<b>%{y}</b> · %{x|%d/%m} lúc %{x|%H}h<br>chậm thêm %{z:.1f} phút<br>%{customdata:.0f} lần đo")
     fig = go.Figure(go.Heatmap(
-        z=grid.delay.values, x=grid.labels, y=grid.delay.index, zmin=0, zmax=color_max(grid),
-        colorscale=HEAT_COLORS,
-        text=[[fmt_min(v) if v == v else "" for v in row] for row in grid.delay.values],
-        texttemplate="" if many else "%{text}", textfont=dict(size=10), xgap=1, ygap=1, hoverongaps=False,
-        colorbar=dict(title="phút"), customdata=info,
-        hovertemplate="<b>%{y}</b> · %{x}<br>chậm thêm %{z:.1f} phút<br>"
-                      "%{customdata[0]:.0f} giờ đo · %{customdata[1]:.0f} ngày<extra></extra>",
+        z=tl.delay.values, x=cols + step / 2, y=tl.delay.index, zmin=0, zmax=scale_max(tl.delay),
+        colorscale=HEAT_COLORS, xgap=1 if not by_day else 2, ygap=1, hoverongaps=False, colorbar=dict(title="phút"),
+        text=[[fmt_min(v) if v == v else "" for v in row] for row in tl.delay.values],
+        texttemplate="%{text}", textfont=dict(size=10 if not by_day else 12), customdata=tl.n.values,
+        hovertemplate=hover + "<extra></extra>",
     ))
-    if grid.low.values.any():  # lớp riêng cho ô có quá ít giờ đo: xám đậm, vẫn rê chuột xem được lý do
-        fig.add_trace(go.Heatmap(
-            z=np.where(grid.low.values, 1, np.nan), x=grid.labels, y=grid.delay.index,
-            colorscale=[[0, LOW_DATA_GREY], [1, LOW_DATA_GREY]],
-            showscale=False, xgap=1, ygap=1, hoverongaps=False, customdata=info,
-            hovertemplate="<b>%{y}</b> · %{x}<br>chỉ có %{customdata[0]:.0f} giờ đo: chưa đủ để so sánh"
-                          "<extra></extra>"))
-    fig.update_layout(height=110 + 24 * len(grid.delay), margin=dict(t=40, b=10, l=0, r=0), separators=",.",
-                      plot_bgcolor=NO_DATA_GREY, yaxis=dict(autorange="reversed", type="category"),
-                      xaxis=dict(type="category", tickangle=0))
+    if by_day:
+        for monday in (d for d in cols if d.weekday() == 0):  # vạch ngăn giữa các tuần + khoảng tuần phía trên
+            fig.add_vline(x=monday, line_color="#495057", line_width=2)
+            fig.add_annotation(x=monday + pd.Timedelta(days=3.5), y=1.0, yref="paper", yanchor="bottom",
+                               showarrow=False, font=dict(size=13),
+                               text=f"<b>Tuần {monday:%d/%m} – {monday + pd.Timedelta(days=6):%d/%m/%Y}</b>")
+        xaxis = dict(tickvals=list(cols + step / 2),
+                     ticktext=[f"{WEEKDAY_SHORT[d.weekday()]}<br>{d:%d/%m}" for d in cols])
+    else:
+        for d in pd.date_range(cols[0], cols[-1], freq="D") if len(cols) else []:
+            fig.add_vline(x=d, line_color="#495057", line_width=2)
+            fig.add_annotation(x=d + pd.Timedelta(hours=12), y=1.0, yref="paper", yanchor="bottom", showarrow=False,
+                               text=f"<b>{WEEKDAY_SHORT[d.weekday()]} {d:%d/%m/%Y}</b>", font=dict(size=13))
+        xaxis = dict(dtick=3_600_000, tickformat="%Hh")
+    fig.update_layout(
+        height=150 + 24 * len(tl.delay), margin=dict(t=40, b=10, l=0, r=0), separators=",.",
+        plot_bgcolor=NO_DATA_GREY, dragmode="pan",
+        yaxis=dict(autorange="reversed", type="category", fixedrange=True),
+        xaxis=dict(type="date", range=[view_start, view_end], tickangle=0, showgrid=False, **xaxis))
     return fig
 
 

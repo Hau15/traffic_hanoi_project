@@ -1,8 +1,3 @@
-from datetime import timedelta
-
-import pandas as pd
-
-from analytics.series import average_series, break_gaps
 from dashboard.format import fmt_min, fold, hour_with_delay, hours_text, vn_num
 
 
@@ -26,11 +21,3 @@ def test_search_ignores_accents():
     assert fold("Giải Phóng") == "giai phong" and fold("Đường Láng") == "duong lang"
     assert fold(None) == ""
 
-
-def test_line_breaks_at_missing_data():
-    t = pd.to_datetime(["2026-12-01 10:00", "2026-12-01 10:10", "2026-12-01 13:00"])
-    df = pd.DataFrame({"road_name": "A", "t": t, "v": [1, 2, 3], "n": 1})
-    out = break_gaps(df, timedelta(minutes=10))
-    assert len(out) == 4 and out["v"].isna().sum() == 1  # một điểm trống chèn trước 13:00
-    avg = average_series(out, "v", timedelta(minutes=10))
-    assert avg["v"].isna().sum() == 1
