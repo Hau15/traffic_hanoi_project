@@ -17,6 +17,8 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 - [Chạy dự án](#chạy-dự-án)
 - [Kiểm thử](#kiểm-thử)
 - [Airflow](#airflow)
+- [Chạy 24/7 trên máy chủ](#chạy-247-trên-máy-chủ)
+- [Dữ liệu cho người phân tích](#dữ-liệu-cho-người-phân-tích)
 - [Cấu trúc dữ liệu](#cấu-trúc-dữ-liệu)
 - [Khắc phục sự cố](#khắc-phục-sự-cố)
 - [Hạn chế hiện tại](#hạn-chế-hiện-tại)
@@ -330,6 +332,14 @@ REST API của Airflow trong Compose chấp nhận đăng nhập bằng tài kho
 curl -u admin:$AIRFLOW_ADMIN_PASSWORD -X POST -H 'Content-Type: application/json' -d '{}' \
   http://localhost:8080/api/v1/dags/hanoi_traffic_master_pipeline/dagRuns
 ```
+
+## Chạy 24/7 trên máy chủ
+
+Chạy trên laptop thì máy tắt là mất dữ liệu (tab **Dữ liệu** cho thấy độ phủ từng ngày). Hướng dẫn chạy cả hệ thống trên máy ảo miễn phí của Oracle Cloud: [docs/deploy-oracle.md](docs/deploy-oracle.md). Các script đi kèm nằm trong `deploy/`:
+
+- `server-setup.sh`: cài Docker, đặt múi giờ, tạo `.env` với mật khẩu ngẫu nhiên.
+- `migrate.sh`: chuyển database từ laptop lên máy chủ, dừng thu thập trên laptop rồi bật trên máy chủ.
+- `backup-db.sh`: sao lưu hằng ngày, giữ 14 bản gần nhất.
 
 ## Dữ liệu cho người phân tích
 
