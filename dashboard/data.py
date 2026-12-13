@@ -160,8 +160,23 @@ def data_days():
     return frozenset(pd.to_datetime(d["d"]).dt.date)
 
 
-@st.cache_data(ttl=300)
+LIVE_STEP = "1min"
+
+
+def live_key(end):
+    """Kỳ còn đang diễn ra (end > bây giờ): khóa cache đổi mỗi phút để lần vẽ sau thấy ngay lần đo mới (cache
+    theo (start, end) thôi thì tới 5 phút sau mới thấy; theo mốc 10 phút thì lỡ lần đo ghi xong muộn ~1 phút).
+    Kỳ đã qua: None, cache bình thường."""
+    now = pd.Timestamp.now()
+    return now.floor(LIVE_STEP) if pd.Timestamp(end) > now else None
+
+
 def load_hourly(start, end):
+    return _load_hourly(start, end, live_key(end))
+
+
+@st.cache_data(ttl=300)
+def _load_hourly(start, end, as_of):
     """fact_flow gộp sẵn theo (tuyến, ngày, giờ) trong MySQL: cả năm cũng chỉ vài chục nghìn dòng.
 
     *_pk_sum = tổng số phút để đi 1 km (lúc đo / lúc đường vắng / phần chậm thêm); nhân với độ dài
@@ -190,8 +205,12 @@ def load_hourly(start, end):
     return h
 
 
-@st.cache_data(ttl=300)
 def load_period_incident_points(start, end):
+    return _load_period_incident_points(start, end, live_key(end))
+
+
+@st.cache_data(ttl=300)
+def _load_period_incident_points(start, end, as_of):
     """Mỗi sự cố (theo mã TomTom) ghi nhận trong kỳ một dòng: vị trí, mức độ nặng nhất, số lần đo có mặt.
 
     Dùng với analytics.incidents.concurrent_incidents (không đếm số mã: TomTom đổi mã liên tục).
@@ -205,8 +224,12 @@ def load_period_incident_points(start, end):
     """, (start, end))
 
 
-@st.cache_data(ttl=300)
 def load_incident_batch_count(start, end):
+    return _load_incident_batch_count(start, end, live_key(end))
+
+
+@st.cache_data(ttl=300)
+def _load_incident_batch_count(start, end, as_of):
     """Số lần lấy dữ liệu sự cố trong kỳ (mỗi lần ~10 phút)."""
     return int(query("""
         SELECT COUNT(DISTINCT t.record_time) AS n FROM fact_traffic f JOIN dim_time t ON f.time_id = t.time_id
