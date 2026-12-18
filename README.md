@@ -108,7 +108,7 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 
 ## Luồng hoạt động
 
-Sơ đồ dưới đây thể hiện luồng dữ liệu ở mức tổng quan. Mỗi 10 phút, Airflow chạy song song hai tác vụ thu thập tốc độ (TomTom, HERE) và luồng sự cố; trong luồng sự cố, bước transform chỉ chạy sau khi lấy sự cố thành công. Cuối cùng là bước kiểm tra chất lượng dữ liệu.
+Sơ đồ dưới đây thể hiện luồng dữ liệu ở mức tổng quan. Mỗi 10 phút, Airflow chạy song song các tác vụ thu thập tốc độ (TomTom, HERE), lưới toàn nội thành, thời tiết và luồng sự cố; trong luồng sự cố, bước transform chỉ chạy sau khi lấy sự cố thành công. Cuối cùng là bước kiểm tra chất lượng dữ liệu.
 
 ```mermaid
 flowchart LR
@@ -116,6 +116,7 @@ flowchart LR
         TTFlow["TomTom Flow API"]
         TTIncident["TomTom Incident API"]
         HERE["HERE Traffic API"]
+        OM["Open-Meteo<br/>(thời tiết)"]
     end
 
     subgraph Orchestration["Lập lịch"]
@@ -127,6 +128,7 @@ flowchart LR
         IncidentScript["pipeline incidents"]
         HereScript["pipeline here-flow"]
         TileScript["pipeline tomtom-tiles"]
+        WeatherScript["pipeline weather"]
     end
 
     subgraph Storage["Lưu trữ MySQL 8.0"]
@@ -135,6 +137,7 @@ flowchart LR
         RawIncident[("traffic_incidents")]
         Dimensions[("dim_time<br/>dim_location")]
         TrafficFact[("fact_traffic")]
+        WeatherTable[("weather_hourly")]
     end
 
     Transform["pipeline transform"]
@@ -148,6 +151,10 @@ flowchart LR
     AF -. "lập lịch song song" .-> HereScript
     AF -. "lập lịch song song" .-> IncidentScript
     AF -. "lập lịch song song" .-> TileScript
+    AF -. "lập lịch song song" .-> WeatherScript
+    OM --> WeatherScript
+    WeatherScript --> WeatherTable
+    WeatherTable --> Dashboard
     FlowScript --> FlowTable
     HereScript --> FlowTable
     TTFlow --> TileScript
@@ -166,7 +173,7 @@ flowchart LR
 **Tóm tắt các bước xử lý:**
 
 1. Các job trong `pipeline/` gọi API TomTom/HERE qua các adapter trong `pipeline/sources/` và lấy dữ liệu giao thông theo tọa độ hoặc vùng đã cấu hình.
-2. Dữ liệu luồng giao thông được ghi vào `fact_flow`; dữ liệu sự cố ban đầu được ghi vào `traffic_incidents`.
+2. Dữ liệu luồng giao thông được ghi vào `fact_flow`; dữ liệu sự cố ban đầu được ghi vào `traffic_incidents`; thời tiết theo giờ (Open-Meteo) được ghi vào `weather_hourly`.
 3. `pipeline/transform.py` lấy các dòng sự cố thô **mới** (sau mốc lưu trong `etl_state`), nạp chiều thời gian và địa điểm, rồi ghi các bản ghi phân tích vào `fact_traffic`.
 4. `pipeline/quality.py` báo lỗi (task đỏ trong Airflow) nếu có tuyến quá 30 phút không có dữ liệu mới.
 5. Dashboard (`app.py`) truy vấn MySQL qua `dashboard/data.py`, tính toán bằng `analytics/`, hiển thị chỉ số hiện tại, bản đồ, sự cố, lịch sử theo ngày / tuần, báo cáo và dữ liệu tải về; giao diện tự làm mới khoảng mỗi 60 giây.
@@ -332,6 +339,7 @@ ingest_tomtom_flow        ──────────────────
 ingest_here_flow          ─────────────────────────┤
 ingest_tomtom_tiles       ─────────────────────────┼──► build_marts ──► check_data_quality
 ingest_tomtom_incidents ──► transform_incidents ───┘
+ingest_weather            (độc lập: lỗi cũng không ảnh hưởng dữ liệu giao thông)
 ```
 
 DAG thứ hai, `hanoi_traffic_reports` (`airflow/dags/reports_dag.py`), chạy 0h20 mỗi đêm: `pipeline marts` rồi `pipeline report`, sau đó `pipeline cleanup` (dọn dữ liệu chi tiết cũ, xem [Dung lượng dữ liệu](#dung-lượng-dữ-liệu)) và xóa log Airflow cũ hơn 14 ngày.
