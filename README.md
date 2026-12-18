@@ -137,7 +137,7 @@ flowchart LR
         RawIncident[("traffic_incidents")]
         Dimensions[("dim_time<br/>dim_location")]
         TrafficFact[("fact_traffic")]
-        WeatherTable[("weather_hourly")]
+        WeatherTable[("weather_hourly<br/>weather_area_hourly")]
     end
 
     Transform["pipeline transform"]
@@ -173,7 +173,7 @@ flowchart LR
 **Tóm tắt các bước xử lý:**
 
 1. Các job trong `pipeline/` gọi API TomTom/HERE qua các adapter trong `pipeline/sources/` và lấy dữ liệu giao thông theo tọa độ hoặc vùng đã cấu hình.
-2. Dữ liệu luồng giao thông được ghi vào `fact_flow`; dữ liệu sự cố ban đầu được ghi vào `traffic_incidents`; thời tiết theo giờ (Open-Meteo) được ghi vào `weather_hourly`.
+2. Dữ liệu luồng giao thông được ghi vào `fact_flow`; dữ liệu sự cố ban đầu được ghi vào `traffic_incidents`; thời tiết theo giờ (Open-Meteo) được ghi vào `weather_hourly`, mưa theo khu vực vào `weather_area_hourly`.
 3. `pipeline/transform.py` lấy các dòng sự cố thô **mới** (sau mốc lưu trong `etl_state`), nạp chiều thời gian và địa điểm, rồi ghi các bản ghi phân tích vào `fact_traffic`.
 4. `pipeline/quality.py` báo lỗi (task đỏ trong Airflow) nếu có tuyến quá 30 phút không có dữ liệu mới.
 5. Dashboard (`app.py`) truy vấn MySQL qua `dashboard/data.py`, tính toán bằng `analytics/`, hiển thị chỉ số hiện tại, bản đồ, sự cố, lịch sử theo ngày / tuần, báo cáo và dữ liệu tải về; giao diện tự làm mới khoảng mỗi 60 giây.
@@ -462,6 +462,7 @@ Mỗi lần thu thập (10 phút) ghi thêm khoảng 185 KB, phần lớn là l�
 | `fact_cell_flow` (lưới, mỗi 10 phút) | 60 ngày | Xuất ra `archive/fact_cell_flow/YYYY-MM/YYYY-MM-DD.parquet` (nén zstd, nhỏ hơn ~35 lần: một ngày ~0,5 MB) rồi xóa. Số theo giờ còn mãi trong `mart_cell_hourly`. |
 | `traffic_incidents` (sự cố thô) | 7 ngày | Xóa, vì `fact_traffic` đã có đủ (chỉ xóa dòng đã transform). |
 | `fact_flow`, `fact_traffic`, `mart_*`, `reports` | mãi mãi | |
+| `weather_hourly`, `weather_area_hourly` | mãi mãi | Rất nhỏ: khoảng 24 + 360 dòng mỗi ngày. |
 | Log Airflow | 14 ngày | Xóa. |
 | Binlog MySQL | 3 ngày (`--binlog-expire-logs-seconds` trong `docker-compose.yml`) | MySQL tự xóa. |
 
