@@ -31,10 +31,15 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 - Thu thập dữ liệu tốc độ và thời gian di chuyển tại các điểm nóng giao thông ở Hà Nội từ TomTom.
 - Thu thập luồng giao thông tại một số điểm từ HERE Traffic API.
 - Thu thập sự cố giao thông trong vùng bounding box Hà Nội từ TomTom.
+- Thu thập giao thông mọi con đường trong khoảng Vành đai 3 (TomTom Vector Flow Tiles), gom theo ô lục giác H3.
 - Chuyển dữ liệu sự cố vào các bảng chiều và bảng sự kiện theo mô hình Star Schema.
+- Bảng tổng hợp theo giờ (data mart) và view cho người phân tích, tải CSV ở tab **Dữ liệu**.
+- Báo cáo ngày và tuần tự động (Markdown) mỗi đêm, xem ở tab **Báo cáo**.
+- Dự báo 3 giờ tới số phút chậm thêm của từng tuyến, kèm độ chính xác thử lại trên dữ liệu cũ (xem [Dự báo ùn tắc](#dự-báo-ùn-tắc)).
+- Kiểm tra chất lượng dữ liệu mỗi lần chạy, và tự dọn dữ liệu chi tiết cũ mỗi đêm để database không phình (xem [Dung lượng dữ liệu](#dung-lượng-dữ-liệu)).
 - Dashboard 5 tab, số liệu tính bằng **phút**: thời gian đi hết đoạn đường mà API đo và số phút chậm thêm so với lúc đường vắng. Hai tab tình hình hiện tại (**Tổng quan**, **Bản đồ**) tự làm mới mỗi 60 giây; ba tab phân tích (**Lịch sử**, **Báo cáo**, **Dữ liệu**) không bị làm mới giữa chừng. Chỉ tab đang mở mới chạy, tab đang mở nằm trên URL (`?tab=...`), và có cảnh báo khi dữ liệu ngừng cập nhật quá 30 phút. **Tổng quan**: tuyến chậm nhất, số tuyến chậm thêm từ 3 phút, sự cố trên tuyến, tình hình toàn nội thành, so với cùng giờ hôm qua, và **dự báo 3 giờ tới** số phút chậm thêm của từng tuyến (mức thường gặp theo giờ và loại ngày cộng phần đang lệch so với bình thường, nhạt dần mỗi giờ; kèm sai số khi thử lại trên dữ liệu cũ, xem `analytics/forecast.py`). **Bản đồ**: lưới toàn nội thành và 17 tuyến tô màu theo tốc độ, chấm sự cố; bên dưới là danh sách sự cố toàn Hà Nội, lọc theo mức độ và tên đường (lọc luôn các chấm trên bản đồ). **Lịch sử**: xem theo **ngày** (chọn trên lịch, mặc định hôm nay, so với cùng thứ tuần trước) hoặc theo **tuần** (chọn trong danh sách, so với tuần trước): độ phủ, giờ tệ nhất, tuyến tệ nhất, giờ nên tránh/nên đi (6h–22h) của từng tuyến, số sự cố trung bình cùng lúc trên tuyến (TomTom đổi mã sự cố liên tục nên không đếm số mã); bản đồ nhiệt phút chậm thêm (hàng = tuyến) là dòng thời gian kéo ngang được: kiểu ngày mỗi cột một giờ, kiểu tuần mỗi cột một ngày (Thứ 2 → Chủ nhật); mở ra thấy đúng ngày / tuần đang chọn, kéo trục ngang để xem các ngày / tuần trước (tối đa 30 ngày / 8 tuần). **Báo cáo** và **Dữ liệu**: xem bên dưới.
 - Không có số lượng phương tiện: API TomTom/HERE đang dùng chỉ trả về tốc độ, thời gian di chuyển và mức kẹt xe; số lượt xe (ước tính) là sản phẩm riêng của TomTom (Traffic Volume / Historical Traffic Volumes).
-- DAG Airflow chạy toàn bộ pipeline mỗi 10 phút: tốc độ TomTom, tốc độ HERE, sự cố TomTom và biến đổi Star Schema.
+- DAG Airflow chạy toàn bộ pipeline mỗi 10 phút: tốc độ TomTom, tốc độ HERE, lưới toàn nội thành, sự cố TomTom, biến đổi Star Schema, bảng tổng hợp và kiểm tra chất lượng; DAG thứ hai chạy 0h20 mỗi đêm: báo cáo và dọn dữ liệu cũ.
 
 ## Công nghệ sử dụng
 
