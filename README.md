@@ -254,7 +254,12 @@ Chỉ **xem** dashboard thì không cần cài gì: mở link chia sẻ (xem [Ch
 **Bước 1: Cài Docker và Git.**
 
 - Ubuntu: `sudo apt install docker.io docker-compose-v2 git`, rồi `sudo usermod -aG docker $USER` và đăng nhập lại (để chạy `docker` không cần `sudo`).
-- Windows / macOS: cài **Docker Desktop** (docker.com). Trên Windows bật WSL2 và gõ các lệnh bên dưới trong terminal **WSL (Ubuntu)**.
+- macOS: cài **Docker Desktop** (docker.com) và Git, gõ các lệnh Linux bên dưới trong Terminal.
+- Windows: cài **Docker Desktop** (docker.com, trình cài tự bật WSL2) và **Git for Windows** (git-scm.com). Sau đó chọn một trong hai cách gõ lệnh:
+  - **PowerShell** (không cần cài Ubuntu): dùng các khối lệnh **Windows PowerShell** bên dưới. Mở PowerShell thường, **không** chọn *Run as Administrator* (chạy bằng Administrator thì PowerShell đứng ở `C:\Windows\System32`, không nên tải dự án vào đó).
+  - **Terminal Ubuntu (WSL)**: dùng các khối lệnh **Linux / macOS / WSL**. Cài Ubuntu bằng `wsl --install` (PowerShell Administrator), rồi bật Docker Desktop → Settings → Resources → WSL integration → Ubuntu.
+
+Lệnh Linux không chạy được trong PowerShell: PowerShell 5.1 không hiểu dấu `&&`, và Windows không có `chmod` (cũng không cần).
 
 **Bước 2: Lấy API key** (miễn phí, mỗi người dùng key của riêng mình):
 
@@ -265,20 +270,44 @@ Không chạy hai máy cùng một key: gói miễn phí giới hạn số lư�
 
 **Bước 3: Tải dự án và cấu hình.**
 
+Linux / macOS / WSL:
+
 ```bash
 git clone https://github.com/Hau15/traffic_hanoi_project.git
 cd traffic_hanoi_project
 cp .env.example .env && chmod 600 .env
 ```
 
+Windows PowerShell:
+
+```powershell
+cd $HOME
+git clone https://github.com/Hau15/traffic_hanoi_project.git
+cd traffic_hanoi_project
+Copy-Item .env.example .env
+notepad .env
+```
+
 Mở `.env`, điền `TOMTOM_API_KEY`, `HERE_API_KEY`, đặt `DB_PASSWORD` và `AIRFLOW_ADMIN_PASSWORD` (xem [Cấu hình API](#cấu-hình-api)). Thiếu key thì hệ thống vẫn chạy, nhưng các task TomTom/HERE báo lỗi (thời tiết vẫn thu được vì Open-Meteo không cần key).
 
 **Bước 4: Chạy cả hệ thống.**
+
+Linux / macOS / WSL:
 
 ```bash
 mkdir -p archive && chmod 777 archive     # nơi job cleanup lưu dữ liệu cũ (Airflow chạy bằng user khác)
 docker compose up -d --build
 ```
+
+Windows PowerShell:
+
+```powershell
+mkdir archive                             # nơi job cleanup lưu dữ liệu cũ
+docker compose up -d --build
+docker compose ps                         # kiểm tra 3 container đang chạy
+```
+
+Trên Windows, nếu `docker compose up` báo thiếu biến dù đã điền `.env`: mở `.env` bằng VS Code, bấm **CRLF** ở góc dưới bên phải, chọn **LF**, lưu lại rồi chạy lại.
 
 Lần đầu mất khoảng 5–15 phút (tải image, cài thư viện). MySQL tự tạo toàn bộ bảng.
 
@@ -461,6 +490,12 @@ Người khác không cần clone dự án: chỉ cần một đường link. D�
 docker compose --profile share up -d tunnel   # bật (không tự chạy cùng hệ thống)
 ./scripts/share-link.sh                       # in link https://....trycloudflare.com
 docker compose stop tunnel                    # tắt, link ngừng hoạt động
+```
+
+Windows PowerShell không chạy được script bash `share-link.sh`; lấy link bằng:
+
+```powershell
+docker logs traffic_tunnel 2>&1 | Select-String trycloudflare
 ```
 
 - Ai có link cũng xem được dashboard (chỉ xem, không sửa được dữ liệu). Link đổi mỗi lần tunnel khởi động lại (máy bật lại, chạy lại lệnh bật), nên phải gửi lại link mới.
