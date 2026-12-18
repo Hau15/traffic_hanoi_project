@@ -1,6 +1,6 @@
 # Hanoi Traffic Project
 
-Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao thông tại Hà Nội. Dữ liệu được lấy từ các API TomTom và HERE, lưu trong MySQL, xử lý theo mô hình Star Schema và hiển thị bằng dashboard Streamlit. Có thể dùng Airflow để lên lịch chạy các luồng thu thập dữ liệu.
+Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao thông tại Hà Nội. Dữ liệu được lấy từ các API TomTom và HERE, lưu trong MySQL, xử lý theo mô hình Star Schema và tổng hợp theo giờ cho người phân tích và hiển thị bằng dashboard Streamlit. Apache Airflow chạy toàn bộ pipeline mỗi 10 phút và tạo báo cáo, dọn dữ liệu cũ mỗi đêm. Cả hệ thống (MySQL, Airflow, dashboard) chạy bằng một lệnh `docker compose up`.
 
 > **Lưu ý bảo mật:** API key và thông tin kết nối DB được đọc từ file `.env` (không commit lên git). Các key từng xuất hiện trong lịch sử git đã bị thu hồi. Không bao giờ ghi key vào mã nguồn, README hay commit.
 
@@ -51,29 +51,41 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 | **Python** | Ngôn ngữ viết các script thu thập, biến đổi dữ liệu và dashboard. |
 | **TomTom Traffic APIs** | Cung cấp dữ liệu tốc độ/luồng giao thông và sự cố giao thông. |
 | **HERE Traffic API v7** | Cung cấp dữ liệu luồng giao thông tại các điểm được cấu hình. |
+| **TomTom Vector Flow Tiles** | Tình trạng mọi con đường trong khoảng Vành đai 3, dạng Mapbox Vector Tile (protobuf), giải mã bằng `pipeline/sources/mvt.py` tự viết. |
+| **Open-Meteo** | Thời tiết theo giờ và dự báo mưa theo khu vực (miễn phí, không cần key). |
 | **Requests** | Gửi HTTP request đến các API giao thông. |
+| **h3** | Lưới ô lục giác H3 (độ phân giải 9) để gom dữ liệu tile và vẽ bản đồ toàn nội thành. |
 | **MySQL 8.0** | Lưu trữ dữ liệu lưu lượng, sự cố và các bảng phục vụ phân tích. |
 | **mysql-connector-python** | Kết nối Python với MySQL để đọc và ghi dữ liệu. |
 | **Docker / Docker Compose** | Một lệnh `docker compose up` chạy MySQL, dashboard và Airflow; dữ liệu giữ trong volume. |
 | **Apache Airflow** | Lên lịch và điều phối toàn bộ pipeline thu thập và biến đổi (chạy trong container `traffic_airflow`). |
-| **Pandas** | Đọc kết quả truy vấn MySQL thành DataFrame để hiển thị. |
+| **Pandas / NumPy** | Đọc kết quả truy vấn MySQL thành DataFrame, tính số phút chậm thêm, xếp hạng, dự báo, báo cáo. |
+| **Parquet (nén zstd)** | Lưu trữ dữ liệu lưới cũ ra thư mục `archive/` trước khi xóa khỏi MySQL (`pipeline/cleanup.py`). |
 | **Streamlit** | Xây dựng giao diện dashboard tương tác. |
 | **Plotly Express / pydeck** | Vẽ biểu đồ và bản đồ trạng thái giao thông (pydeck được cài kèm Streamlit). |
 | **SQL / Star Schema** | Tổ chức dữ liệu sự cố với bảng fact và các bảng dimension thời gian, địa điểm. |
+| **Cloudflare Quick Tunnel** | Chia sẻ dashboard qua internet bằng một đường link (tùy chọn, profile `share`). |
+| **pytest / ruff / GitHub Actions** | Unit test, kiểm tra code, tự chạy cả hai mỗi lần push. |
 
 ## Kiến trúc và cấu trúc dự án
 
 ```text
 .
-├── airflow/dags/tomtom_dag.py     # DAG lên lịch toàn bộ pipeline (mỗi task = một job bên dưới)
+├── airflow/dags/
+│   ├── tomtom_dag.py              # DAG hanoi_traffic_master_pipeline: toàn bộ pipeline, mỗi 10 phút
+│   └── reports_dag.py             # DAG hanoi_traffic_reports: báo cáo + dọn dữ liệu cũ, 0h20 mỗi đêm
 ├── config.py                      # Đọc .env, cấu hình DB dùng chung, che key trong log
 ├── roads.py                       # Danh sách tuyến đường + tọa độ (nguồn DUY NHẤT, dùng chung)
 ├── pipeline/                      # Thu thập + biến đổi dữ liệu: python -m pipeline <job>
-│   ├── sources/                   #   mỗi API một adapter: tomtom.py, here.py, weather.py (base.py: giao diện chung)
+│   ├── __main__.py                #   danh sách job: python -m pipeline <job>
+│   ├── sources/                   #   mỗi API một adapter: tomtom.py, here.py, tomtom_tiles.py, weather.py (base.py: gọi HTTP chung)
+│   │   └── mvt.py                 #     giải mã Mapbox Vector Tile (protobuf) tự viết
 │   ├── models.py                  #   FlowReading, Incident: dữ liệu đã chuẩn hóa
 │   ├── ingest.py                  #   một vòng lặp thu thập dùng chung, quy tắc xử lý lỗi
 │   ├── repository.py, db.py       #   mọi câu SQL của pipeline; kết nối, tạo/bổ sung schema
 │   ├── transform.py               #   nạp sự cố mới vào Star Schema (tăng dần)
+│   ├── marts.py                   #   bảng tổng hợp theo giờ mart_* và view v_* (mô tả cột: DATASETS)
+│   ├── report.py                  #   báo cáo ngày + tuần (Markdown) vào bảng reports
 │   ├── quality.py                 #   báo lỗi khi có tuyến lâu không có dữ liệu
 │   ├── weather.py                 #   thời tiết theo giờ (Open-Meteo) -> weather_hourly, weather_area_hourly
 │   ├── cleanup.py                 #   dọn dữ liệu chi tiết cũ (lưới -> Parquet trong archive/), giữ database gọn
@@ -83,7 +95,10 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 ├── .streamlit/config.toml         # Cấu hình Streamlit (ẩn nút Deploy)
 ├── analytics/                     # Tính toán thuần (pandas), không phụ thuộc Streamlit/MySQL
 │   ├── periods.py                 #   ngày / tuần đang xem, kỳ so sánh, độ phủ
-│   ├── metrics.py                 #   phút đi/chậm thêm, xếp hạng tuyến, so sánh công bằng
+│   ├── metrics.py                 #   phút đi/chậm thêm, ngưỡng trạng thái, xếp hạng tuyến, so sánh công bằng
+│   ├── grid.py                    #   lưới H3 toàn nội thành: tổng hợp theo trọng số chiều dài, màu ô
+│   ├── export.py                  #   bộ dữ liệu tải về ở tab Dữ liệu (CSV)
+│   ├── report.py                  #   số liệu của báo cáo ngày / tuần (đọc từ bảng mart)
 │   ├── forecast.py                #   dự báo phút chậm thêm vài giờ tới + chấm điểm trên dữ liệu cũ
 │   ├── holidays.py                #   lịch âm (múi giờ +7) và ngày nghỉ lễ Việt Nam
 │   ├── weather.py                 #   giờ mưa, mưa làm mỗi tuyến chậm thêm bao nhiêu, tô vùng mưa trên bản đồ
@@ -98,7 +113,9 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 ├── tests/                         # pytest (không cần MySQL hay API key)
 ├── .github/workflows/ci.yml       # GitHub Actions: ruff + pytest mỗi lần push
 ├── db/init.sql                    # Tạo toàn bộ bảng khi MySQL khởi động lần đầu
-├── docker-compose.yml             # MySQL + dashboard + Airflow
+├── deploy/                        # Script chạy 24/7 trên máy chủ: cài đặt, chuyển DB, sao lưu
+├── docs/deploy-oracle.md          # Hướng dẫn chạy trên Oracle Cloud (Always Free)
+├── docker-compose.yml             # MySQL + dashboard + Airflow (+ tunnel chia sẻ, tùy chọn)
 ├── Dockerfile, Dockerfile.airflow # Image dashboard; image Airflow + thư viện của pipeline
 ├── requirements.txt               # Thư viện (ghim phiên bản)
 ├── requirements-dev.txt           # + pytest, ruff
@@ -108,12 +125,13 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 
 ## Luồng hoạt động
 
-Sơ đồ dưới đây thể hiện luồng dữ liệu ở mức tổng quan. Mỗi 10 phút, Airflow chạy song song các tác vụ thu thập tốc độ (TomTom, HERE), lưới toàn nội thành, thời tiết và luồng sự cố; trong luồng sự cố, bước transform chỉ chạy sau khi lấy sự cố thành công. Cuối cùng là bước kiểm tra chất lượng dữ liệu.
+Sơ đồ dưới đây thể hiện luồng dữ liệu ở mức tổng quan. Mỗi 10 phút, Airflow chạy song song các tác vụ thu thập tốc độ (TomTom, HERE), lưới toàn nội thành, thời tiết và luồng sự cố; trong luồng sự cố, bước transform chỉ chạy sau khi lấy sự cố thành công. Sau đó bước `marts` làm mới bảng tổng hợp theo giờ (chạy cả khi một nguồn lỗi), cuối cùng là bước kiểm tra chất lượng dữ liệu. Mỗi đêm lúc 0h20, DAG thứ hai tạo báo cáo ngày / tuần từ bảng tổng hợp rồi dọn dữ liệu chi tiết cũ.
 
 ```mermaid
 flowchart LR
     subgraph Sources["Nguồn dữ liệu giao thông"]
         TTFlow["TomTom Flow API"]
+        TTTiles["TomTom Vector Flow Tiles"]
         TTIncident["TomTom Incident API"]
         HERE["HERE Traffic API"]
         OM["Open-Meteo<br/>(thời tiết)"]
@@ -121,6 +139,7 @@ flowchart LR
 
     subgraph Orchestration["Lập lịch"]
         AF["Apache Airflow<br/>DAG: mỗi 10 phút"]
+        AFR["Apache Airflow<br/>DAG đêm: 0h20"]
     end
 
     subgraph Ingestion["Thu thập dữ liệu"]
@@ -138,9 +157,16 @@ flowchart LR
         Dimensions[("dim_time<br/>dim_location")]
         TrafficFact[("fact_traffic")]
         WeatherTable[("weather_hourly<br/>weather_area_hourly")]
+        Marts[("mart_* / view v_*<br/>(theo giờ)")]
+        Reports[("reports")]
     end
 
     Transform["pipeline transform"]
+    MartJob["pipeline marts"]
+    Quality["pipeline quality"]
+    ReportJob["pipeline report"]
+    Cleanup["pipeline cleanup"]
+    Archive[("archive/<br/>Parquet")]
     Dashboard["app.py (dashboard/, analytics/)<br/>Streamlit + Pandas + Plotly"]
     User["Người dùng"]
 
@@ -157,26 +183,42 @@ flowchart LR
     WeatherTable --> Dashboard
     FlowScript --> FlowTable
     HereScript --> FlowTable
-    TTFlow --> TileScript
+    TTTiles --> TileScript
     TileScript --> CellTable
     IncidentScript --> RawIncident
     RawIncident --> Transform
     IncidentScript -. "xong thì chạy" .-> Transform
     Transform --> Dimensions
     Transform --> TrafficFact
+    FlowTable --> MartJob
+    CellTable --> MartJob
+    RawIncident --> MartJob
+    MartJob --> Marts
+    AF -. "sau cùng" .-> Quality
+    AFR -.-> ReportJob
+    AFR -.-> Cleanup
+    Marts --> ReportJob
+    ReportJob --> Reports
+    CellTable --> Cleanup
+    Cleanup --> Archive
     FlowTable --> Dashboard
+    CellTable --> Dashboard
     Dimensions --> Dashboard
     TrafficFact --> Dashboard
+    Marts --> Dashboard
+    Reports --> Dashboard
     Dashboard --> User
 ```
 
 **Tóm tắt các bước xử lý:**
 
 1. Các job trong `pipeline/` gọi API TomTom/HERE qua các adapter trong `pipeline/sources/` và lấy dữ liệu giao thông theo tọa độ hoặc vùng đã cấu hình.
-2. Dữ liệu luồng giao thông được ghi vào `fact_flow`; dữ liệu sự cố ban đầu được ghi vào `traffic_incidents`; thời tiết theo giờ (Open-Meteo) được ghi vào `weather_hourly`, mưa theo khu vực vào `weather_area_hourly`.
+2. Dữ liệu tốc độ theo tuyến được ghi vào `fact_flow` (hình dạng đoạn đo vào `road_geometry`); lưới nội thành vào `fact_cell_flow`; dữ liệu sự cố ban đầu được ghi vào `traffic_incidents`; thời tiết theo giờ (Open-Meteo) được ghi vào `weather_hourly`, mưa theo khu vực vào `weather_area_hourly`.
 3. `pipeline/transform.py` lấy các dòng sự cố thô **mới** (sau mốc lưu trong `etl_state`), nạp chiều thời gian và địa điểm, rồi ghi các bản ghi phân tích vào `fact_traffic`.
-4. `pipeline/quality.py` báo lỗi (task đỏ trong Airflow) nếu có tuyến quá 30 phút không có dữ liệu mới.
-5. Dashboard (`app.py`) truy vấn MySQL qua `dashboard/data.py`, tính toán bằng `analytics/`, hiển thị chỉ số hiện tại, bản đồ, sự cố, lịch sử theo ngày / tuần, báo cáo và dữ liệu tải về; giao diện tự làm mới khoảng mỗi 60 giây.
+4. `pipeline/marts.py` tính lại 2 giờ gần nhất của các bảng `mart_*` (xóa rồi ghi lại trong một transaction) và tạo các view `v_*`.
+5. `pipeline/quality.py` báo lỗi (task đỏ trong Airflow) nếu có tuyến, nguồn sự cố hoặc lưới nội thành quá 30 phút không có dữ liệu mới.
+6. Mỗi đêm, `pipeline/report.py` tạo báo cáo ngày và tuần từ bảng mart (lưu vào `reports`), rồi `pipeline/cleanup.py` chuyển lưới cũ ra Parquet và xóa dữ liệu chi tiết cũ (xem [Dung lượng dữ liệu](#dung-lượng-dữ-liệu)).
+7. Dashboard (`app.py`) truy vấn MySQL qua `dashboard/data.py`, tính toán bằng `analytics/`, hiển thị chỉ số hiện tại, bản đồ, sự cố, lịch sử theo ngày / tuần, báo cáo và dữ liệu tải về; giao diện tự làm mới khoảng mỗi 60 giây.
 
 ## Yêu cầu hệ thống
 
@@ -263,7 +305,7 @@ Lần đầu mất khoảng 5–15 phút (tải image, cài thư viện). MySQL 
 
 Thông tin kết nối được đọc từ các biến `DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` trong `.env` (mặc định `localhost`, `root`/`root`, `traffic_db`). Tất cả script dùng chung cấu hình này qua `config.py`.
 
-Khi chạy bằng Compose, MySQL tự tạo toàn bộ bảng từ `db/init.sql` ở lần khởi động đầu tiên (volume trống). File này được sinh từ database đang chạy (`SHOW CREATE TABLE`). Pipeline cũng tự tạo/bổ sung `traffic_incidents`, `road_geometry`, `etl_state`, `fact_cell_flow` và cột `lat`/`lon` nếu còn thiếu (`pipeline/db.py`).
+Khi chạy bằng Compose, MySQL tự tạo toàn bộ bảng từ `db/init.sql` ở lần khởi động đầu tiên (volume trống). File này được sinh từ database đang chạy (`SHOW CREATE TABLE`). Pipeline cũng tự tạo/bổ sung `traffic_incidents`, `road_geometry`, `etl_state`, `fact_cell_flow`, `weather_hourly`, `weather_area_hourly` và cột `lat`/`lon` nếu còn thiếu (`pipeline/db.py`); các bảng `mart_*` và `reports` do `pipeline/marts.py`, `pipeline/report.py` tự tạo.
 
 Với MySQL có sẵn ngoài Compose, tạo bảng bằng:
 
@@ -277,7 +319,7 @@ Các script cần API key tương ứng:
 
 - `tomtom-flow`, `tomtom-tiles`, `incidents`: `TOMTOM_API_KEY` (TomTom Traffic API).
 - `here-flow`: `HERE_API_KEY` (HERE Traffic API v7).
-- `transform`, `quality`, `rename-road` không cần key.
+- `transform`, `marts`, `report`, `quality`, `cleanup`, `rename-road` không cần key; `weather` dùng Open-Meteo, cũng không cần key.
 
 Sao chép file mẫu rồi điền key thật:
 
@@ -294,6 +336,8 @@ DB_HOST=localhost
 DB_USER=root
 DB_PASSWORD=root
 DB_NAME=traffic_db
+
+AIRFLOW_ADMIN_PASSWORD=mat-khau-admin-airflow
 ```
 
 `config.py` tự đọc file `.env` nằm cạnh nó, không cần cài thêm thư viện. Biến môi trường đã đặt sẵn (ví dụ khi chạy trong Docker) được ưu tiên hơn giá trị trong `.env`. Nếu thiếu key, script dừng ngay và báo rõ biến nào còn thiếu.
@@ -349,13 +393,15 @@ Cách đơn giản nhất là chạy cả hệ thống bằng `docker compose up
 1. `python -m pipeline incidents` để thu thập sự cố (tự tạo bảng `traffic_incidents` nếu chưa có).
 2. `python -m pipeline transform` để nạp các bảng `dim_time`, `dim_location` và `fact_traffic`.
 3. `python -m pipeline tomtom-flow` và/hoặc `here-flow` để ghi dữ liệu vào `fact_flow`.
-4. Chạy `streamlit run app.py` để xem dashboard.
+4. `python -m pipeline tomtom-tiles` để ghi lưới nội thành vào `fact_cell_flow`; `python -m pipeline weather` để có thời tiết.
+5. `python -m pipeline marts` để làm mới bảng tổng hợp theo giờ, và `python -m pipeline report` để tạo báo cáo.
+6. Chạy `streamlit run app.py` để xem dashboard.
 
-Dashboard cần có dữ liệu trong `fact_flow` và các bảng Star Schema. Nếu chưa có dữ liệu, một số phần có thể hiển thị trống.
+Dashboard cần có dữ liệu trong `fact_flow`, `fact_cell_flow` và các bảng Star Schema; tab **Dữ liệu** và **Báo cáo** cần thêm bảng mart và `reports`. Nếu chưa có dữ liệu, một số phần có thể hiển thị trống.
 
 ## Kiểm thử
 
-Unit test cho phần tính toán của dashboard (`analytics/`, `dashboard/format.py`) và pipeline (đọc phản hồi API mẫu, vòng lặp thu thập với nguồn giả, kiểm tra chất lượng, che key trong log). Không cần MySQL hay API key:
+105 unit test (`tests/`) cho phần tính toán của dashboard (`analytics/`, `dashboard/format.py`), pipeline (đọc phản hồi API mẫu, vòng lặp thu thập với nguồn giả, kiểm tra chất lượng, che key trong log), giải mã vector tile và gom ô H3, bảng mart và dữ liệu tải về, báo cáo, dự báo, thời tiết, ngày lễ và dọn dữ liệu. Không cần MySQL hay API key:
 
 ```bash
 pip install -r requirements-dev.txt
@@ -496,6 +542,54 @@ Truy vấn trực tiếp bằng SQL: dùng các view `v_*` (xem bảng dưới).
 | `weather_hourly` | Thời tiết Hà Nội theo giờ từ Open-Meteo (`pipeline weather`): giờ đã qua và dự báo 2 ngày tới, ghi đè theo giờ. |
 | `etl_state` | Mốc `id` cuối cùng của `traffic_incidents` đã được `pipeline transform` nạp vào Star Schema. |
 
+### Mô hình hình sao của dữ liệu sự cố
+
+Chỉ có hai khóa ngoại thật trong database: `fact_traffic.time_id → dim_time` và `fact_traffic.location_id → dim_location`. Các bảng còn lại liên hệ qua giá trị (ví dụ `road_name`) và chống trùng bằng khóa chính / `UNIQUE` kết hợp `INSERT IGNORE`.
+
+```mermaid
+erDiagram
+    dim_time ||--o{ fact_traffic : "time_id"
+    dim_location ||--o{ fact_traffic : "location_id"
+    dim_time {
+        int time_id PK
+        datetime record_time UK
+        date record_date
+        int record_hour
+        int day_of_week
+    }
+    dim_location {
+        int location_id PK
+        varchar from_road UK
+        varchar to_road UK
+    }
+    fact_traffic {
+        int fact_id PK
+        varchar incident_id
+        int time_id FK
+        int location_id FK
+        int magnitude_of_delay
+        int length
+        int delay
+        double lat
+        double lon
+    }
+```
+
+Độ chi tiết (grain) của các bảng chính:
+
+| Bảng | 1 dòng là | Ghi bởi job |
+|---|---|---|
+| `traffic_incidents`, `fact_traffic` | 1 sự cố trong 1 lần thu thập | `incidents`, `transform` |
+| `fact_flow` | 1 tuyến trong 1 lần đo | `tomtom-flow`, `here-flow` |
+| `fact_cell_flow` | 1 ô H3 trong 1 lần đo | `tomtom-tiles` |
+| `weather_hourly` | 1 giờ | `weather` |
+| `weather_area_hourly` | 1 ô thời tiết trong 1 giờ | `weather` |
+| `mart_road_hourly` | 1 tuyến trong 1 giờ | `marts` |
+| `mart_cell_hourly` | 1 ô H3 trong 1 giờ | `marts` |
+| `mart_incident_hourly` | 1 giờ | `marts` |
+| `mart_coverage_hourly` | 1 nguồn trong 1 giờ | `marts` |
+| `reports` | 1 báo cáo ngày hoặc tuần | `report` |
+
 ## Dung lượng dữ liệu
 
 Mỗi lần thu thập (10 phút) ghi thêm khoảng 185 KB, phần lớn là lưới toàn nội thành (~1.100 ô) và sự cố (~240 dòng). Để database không phình mãi, DAG `hanoi_traffic_reports` dọn mỗi đêm (`pipeline/cleanup.py`):
@@ -522,6 +616,7 @@ Mỗi lần thu thập (10 phút) ghi thêm khoảng 185 KB, phần lớn là l�
 - **API trả lỗi hoặc không có dữ liệu:** kiểm tra API key, quyền sử dụng dịch vụ, giới hạn request, tham số tọa độ và kết nối Internet. Lỗi `401 Unauthorized` nghĩa là key sai hoặc đã bị thu hồi.
 - **Dashboard báo lỗi bảng/cột:** xác nhận schema khớp với các truy vấn trong `dashboard/data.py`, và đã chạy các bước ingest/transform cần thiết.
 - **Task `check_data_quality` đỏ:** mở log của task để xem tuyến nào thiếu dữ liệu. Nếu một tuyến *chưa từng* có dữ liệu, thường là do tọa độ hoặc từ khóa HERE trong `roads.py` sai; nếu nhiều tuyến cùng thiếu, xem log các task thu thập (key, mạng).
+- **Muốn chạy tay một job trong container** (ví dụ khi demo): `docker compose exec airflow bash -c "cd /opt/project && python -m pipeline transform"`. Nên tạm dừng (pause) DAG trước để không chạy trùng với lịch.
 - **Airflow không chạy task:** xác nhận DAG đã được bật (unpause) và không có lỗi nạp DAG (`docker compose exec airflow airflow dags list-import-errors`); xem log task trong giao diện Airflow.
 - **Giờ trên dashboard lệch 7 tiếng:** container phải có `TZ=Asia/Ho_Chi_Minh` (đã đặt trong `docker-compose.yml`).
 
@@ -531,6 +626,9 @@ Mỗi lần thu thập (10 phút) ghi thêm khoảng 185 KB, phần lớn là l�
 - Hệ thống chạy trên laptop: máy tắt hoặc ngủ thì không thu dữ liệu, khoảng đó để trống (API chỉ trả tình hình tại thời điểm gọi nên không lấy bù được). Độ phủ từng ngày xem ở tab **Dữ liệu**.
 - Dự báo dựa trên quy luật theo giờ / loại ngày (ngày lễ tính như ngày nghỉ) và tình hình hiện tại; phần mưa chỉ bật khi có đủ 10 ngày mưa. Thời tiết lấy một điểm cho cả nội thành, nên mưa rào cục bộ có thể không khớp từng tuyến.
 - HERE trả về mọi đoạn đường trong bán kính 500 m; script lấy tất cả các đoạn khớp từ khóa trong `HERE_MATCH` (`roads.py`) và tính tốc độ trung bình theo chiều dài, nếu không đoạn nào khớp thì lấy đoạn gần nhất (Cầu Thanh Trì, Cầu Nhật Tân hiện thuộc trường hợp này). Thêm tuyến HERE mới cần kiểm tra trên bản đồ xem đoạn được chọn có đúng không.
+- Bước `transform` nối với `dim_location` bằng phép `=` trên `from_road`, `to_road`: nếu API trả tên đường là `NULL`, sự cố đó bị bỏ qua mà không báo lỗi trong khi mốc nạp vẫn tăng (hiện tên trống được lưu là chuỗi rỗng nên chưa mất dòng).
+- Ứng dụng kết nối MySQL bằng tài khoản `root`: cần tài khoản quyền hạn chế khi chạy trên máy chủ.
+- Thời gian lưu dạng `DATETIME` không kèm múi giờ, phụ thuộc biến `TZ` của máy chạy: chạy ngoài Docker trên máy đặt giờ UTC sẽ lệch 7 giờ.
 - Các sự cố thu thập trước ngày 29/11/2026 không có tên đường và `incident_id` (rỗng), do khi đó API TomTom chưa được yêu cầu trả về các trường này.
 
 ## Giấy phép
