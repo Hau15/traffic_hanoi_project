@@ -10,7 +10,7 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 - [Công nghệ sử dụng](#công-nghệ-sử-dụng)
 - [Kiến trúc và cấu trúc dự án](#kiến-trúc-và-cấu-trúc-dự-án)
 - [Luồng hoạt động](#luồng-hoạt-động)
-- [Yêu cầu](#yêu-cầu)
+- [Yêu cầu hệ thống](#yêu-cầu-hệ-thống)
 - [Cài đặt](#cài-đặt)
 - [Cấu hình cơ sở dữ liệu](#cấu-hình-cơ-sở-dữ-liệu)
 - [Cấu hình API](#cấu-hình-api)
@@ -178,38 +178,71 @@ flowchart LR
 4. `pipeline/quality.py` báo lỗi (task đỏ trong Airflow) nếu có tuyến quá 30 phút không có dữ liệu mới.
 5. Dashboard (`app.py`) truy vấn MySQL qua `dashboard/data.py`, tính toán bằng `analytics/`, hiển thị chỉ số hiện tại, bản đồ, sự cố, lịch sử theo ngày / tuần, báo cáo và dữ liệu tải về; giao diện tự làm mới khoảng mỗi 60 giây.
 
-## Yêu cầu
+## Yêu cầu hệ thống
 
-- Python 3.12 (giống image Docker; thư viện đã ghim phiên bản trong `requirements.txt`).
-- Docker và Docker Compose plugin.
-- Tài khoản/API key hợp lệ cho TomTom và HERE nếu muốn chạy các tác vụ tương ứng.
-- Airflow chỉ cần thiết nếu muốn chạy lịch tự động.
+Cả hệ thống chạy trong Docker, nên máy nào chạy được Docker là cài được. Số liệu dưới đây **đo thật** (`docker stats`) khi đủ 4 dịch vụ đang chạy:
 
-Cài đặt thư viện (danh sách nằm trong `requirements.txt`):
+| Dịch vụ | RAM | CPU |
+|---|---|---|
+| Airflow (lên lịch, thu dữ liệu, báo cáo) | ~975 MB | ~5% |
+| MySQL | ~260 MB | < 1% |
+| Dashboard (Streamlit) | ~215 MB | < 1% |
+| Tunnel chia sẻ (tùy chọn) | ~17 MB | ~0% |
+| **Tổng** | **~1,5 GB** | **rất nhẹ** |
 
-```bash
-python -m venv venv
-source venv/bin/activate         # Linux/macOS
-# venv\Scripts\activate          # Windows PowerShell
-python -m pip install -r requirements.txt
-```
+Ổ đĩa: các image Docker ~5,2 GB (Airflow 3,0 GB, MySQL 1,1 GB, Dashboard 1,0 GB); dữ liệu ~0,6 GB sau 6 tuần, tăng khoảng 1–2 GB/năm vì dữ liệu chi tiết cũ được dọn tự động (xem [Dung lượng dữ liệu](#dung-lượng-dữ-liệu)).
+
+| | Tối thiểu | Khuyến nghị |
+|---|---|---|
+| CPU | 2 nhân | 4 nhân |
+| RAM | 4 GB | 8 GB (Docker Desktop trên Windows/macOS tốn thêm RAM) |
+| Ổ trống | 10 GB | 20 GB |
+| Hệ điều hành | Linux (Ubuntu 22.04+), Windows 10/11 có WSL2, macOS | Linux |
+| Phần mềm | Docker + Docker Compose v2 (Docker Desktop đã có sẵn cả hai), Git | |
+| Mạng | Internet liên tục (gọi API mỗi 10 phút) | |
+| Cổng trống | 8501 (dashboard), 8080 (Airflow), 3306 (MySQL) | |
+| Tài khoản | API key TomTom và HERE (gói miễn phí) | |
+
+Đã kiểm chứng trên Ubuntu, Docker 29.1, Docker Compose 2.40. Windows và macOS chưa thử trên máy thật.
+
+Chỉ **xem** dashboard thì không cần cài gì: mở link chia sẻ (xem [Chia sẻ dashboard qua internet](#chia-sẻ-dashboard-qua-internet)).
 
 ## Cài đặt
 
-Clone repository và vào thư mục dự án:
+**Bước 1: Cài Docker và Git.**
+
+- Ubuntu: `sudo apt install docker.io docker-compose-v2 git`, rồi `sudo usermod -aG docker $USER` và đăng nhập lại (để chạy `docker` không cần `sudo`).
+- Windows / macOS: cài **Docker Desktop** (docker.com). Trên Windows bật WSL2 và gõ các lệnh bên dưới trong terminal **WSL (Ubuntu)**.
+
+**Bước 2: Lấy API key** (miễn phí, mỗi người dùng key của riêng mình):
+
+- TomTom: đăng ký tại developer.tomtom.com → **Dashboard** → **API Keys** (thường có sẵn một key mặc định).
+- HERE: đăng ký tại platform.here.com → **Access Manager** → **Apps** → **Create app** → **API Keys** → **Create API key**.
+
+Không chạy hai máy cùng một key: gói miễn phí giới hạn số lượt gọi mỗi ngày, hai máy sẽ hết lượt gấp đôi.
+
+**Bước 3: Tải dự án và cấu hình.**
 
 ```bash
 git clone https://github.com/Hau15/traffic_hanoi_project.git
 cd traffic_hanoi_project
+cp .env.example .env && chmod 600 .env
 ```
 
-Tạo file `.env` (xem [Cấu hình API](#cấu-hình-api)), rồi chạy cả hệ thống bằng một lệnh:
+Mở `.env`, điền `TOMTOM_API_KEY`, `HERE_API_KEY`, đặt `DB_PASSWORD` và `AIRFLOW_ADMIN_PASSWORD` (xem [Cấu hình API](#cấu-hình-api)). Thiếu key thì hệ thống vẫn chạy, nhưng các task TomTom/HERE báo lỗi (thời tiết vẫn thu được vì Open-Meteo không cần key).
+
+**Bước 4: Chạy cả hệ thống.**
 
 ```bash
-cp .env.example .env && chmod 600 .env   # rồi điền key thật và AIRFLOW_ADMIN_PASSWORD
 mkdir -p archive && chmod 777 archive     # nơi job cleanup lưu dữ liệu cũ (Airflow chạy bằng user khác)
 docker compose up -d --build
 ```
+
+Lần đầu mất khoảng 5–15 phút (tải image, cài thư viện). MySQL tự tạo toàn bộ bảng.
+
+**Bước 5: Bật thu dữ liệu.** Mở http://localhost:8080, đăng nhập `admin` / `AIRFLOW_ADMIN_PASSWORD`, **bật (unpause)** hai DAG `hanoi_traffic_master_pipeline` và `hanoi_traffic_reports` (Airflow mặc định để DAG mới ở trạng thái tạm dừng).
+
+**Bước 6: Xem dashboard** tại http://localhost:8501. Dữ liệu bắt đầu từ trống (API giao thông chỉ trả tình hình hiện tại, không lấy lại được quá khứ): sau 10 phút có lần đo đầu tiên, sau 3 ngày có dự báo 3 giờ tới, sau 1 tuần có báo cáo tuần đầy đủ. Thời tiết tự lấy lùi 92 ngày ngay lần chạy đầu. Muốn mang dữ liệu cũ từ máy khác sang: `deploy/migrate.sh` (xem [Chạy 24/7 trên máy chủ](#chạy-247-trên-máy-chủ)).
 
 | Dịch vụ | Container | Địa chỉ |
 |---|---|---|
@@ -218,7 +251,8 @@ docker compose up -d --build
 | MySQL 8.0 | `traffic_mysql` | `localhost:3306` |
 
 - Lần đầu (volume trống), MySQL tự tạo toàn bộ bảng từ `db/init.sql`.
-- Dashboard và Airflow chờ MySQL sẵn sàng (health check) rồi mới khởi động. Lần đầu, vào giao diện Airflow để **bật (unpause)** DAG `hanoi_traffic_master_pipeline`.
+- Docker tự khởi động lại các container khi bật máy (`restart: unless-stopped`).
+- Dashboard và Airflow chờ MySQL sẵn sàng (health check) rồi mới khởi động.
 - Các cổng chỉ mở trên `127.0.0.1`, máy khác trong mạng không truy cập được.
 - Container chạy theo giờ Việt Nam (`TZ=Asia/Ho_Chi_Minh`) để thời gian ghi vào DB giống khi chạy script trên máy.
 - Dừng: `docker compose stop` (giữ dữ liệu). Xem log: `docker compose logs -f airflow`.
@@ -269,6 +303,15 @@ DB_NAME=traffic_db
 ## Chạy dự án
 
 Đảm bảo MySQL đang chạy, schema đã được tạo, thông tin kết nối và API key đã được cấu hình.
+
+Phần này dành cho người muốn chạy từng job trên máy, ngoài Docker (cài theo [Cài đặt](#cài-đặt) thì Airflow đã tự chạy hết). Cần Python 3.12 (giống image Docker; thư viện ghim phiên bản trong `requirements.txt`):
+
+```bash
+python -m venv venv
+source venv/bin/activate         # Linux/macOS
+# venv\Scripts\activate          # Windows PowerShell
+python -m pip install -r requirements.txt
+```
 
 Mỗi bước của pipeline là một job, chạy từ thư mục dự án:
 
