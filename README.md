@@ -412,7 +412,7 @@ dự báo(giờ t+k) = mức thường gặp(tuyến, loại ngày, giờ t+k) +
 
 - Tab **Tổng quan**: thời tiết giờ hiện tại, báo trước nếu sắp mưa; cột giờ có 🌧 trong bảng dự báo.
 - Tab **Bản đồ**: dải thời tiết bây giờ + 3 giờ tới phía trên bản đồ (biểu tượng, nhiệt độ, lượng mưa), đồng thời là nút chọn giờ cho lớp **Mưa dự báo**: tô xanh những khu vực dự báo có mưa (đậm = mưa nhiều), bật/tắt được. Ngay dưới dải là một câu cho biết giờ đang chọn có mưa không; 3 giờ tới không mưa mà trong 24 giờ tới có thì dải thêm ô "mưa tới" để bấm xem, giờ nào có khu vực mưa thì gắn 💧. Mỗi khu vực ~8 × 9 km, đúng bằng ô của mô hình thời tiết: đủ để thấy mưa sắp kéo vào phía nào của thành phố, không chính xác tới từng con phố. Lần đầu job `weather` dò các ô quanh nội thành (khoảng 15 ô) bằng lưới điểm, sau đó mỗi lần chỉ hỏi đúng các ô đó và lưu vào `weather_area_hourly`; dashboard chỉ đọc database, không gọi API bên ngoài.
-- Tab **Lịch sử**: thời tiết và ngày lễ của ngày / tuần đang xem; mục **Khi trời mưa** so mỗi tuyến lúc mưa với lúc khô (cùng giờ, cùng loại ngày) trên toàn bộ dữ liệu.
+- Tab **Lịch sử**: thời tiết và ngày lễ của ngày / tuần đang xem; mục **Mưa ảnh hưởng thế nào tới từng tuyến?** so mỗi tuyến lúc mưa với lúc khô (cùng giờ, cùng loại ngày) trên toàn bộ dữ liệu: vài câu kết luận bằng lời (mưa làm chậm thêm bao nhiêu, tuyến nào bị nặng nhất, dữ liệu đã đủ chưa), bảng hai cột "Khi mưa, tuyến này…" (Chậm hơn x phút / Gần như không đổi / Nhanh hơn) và "Độ tin cậy" theo số giờ mưa đã quan sát; số liệu kỹ thuật nằm trong mục mở rộng "Cách tính".
 - **Báo cáo** ngày / tuần: số giờ mưa, tổng lượng mưa, nhiệt độ; báo cáo ngày có thêm cột mưa theo giờ.
 - "Giờ mưa" = từ 0,5 mm/giờ trở lên (`analytics/weather.py`).
 

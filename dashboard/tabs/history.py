@@ -220,9 +220,58 @@ def render_road_table(d):
                    "(xem README), nên so sánh các tuyến này qua các kỳ cần thận trọng.")
 
 
+RAIN_SMALL = 0.5        # mưa làm chậm / nhanh hơn dưới ngần này (phút) thì coi là "gần như không đổi"
+RAIN_TRUST = [(20, "Khá", "#2b8a3e"), (5, "Ít dữ liệu", "#b35900"), (0, "Rất ít dữ liệu", "#c92a2a")]
+
+
+def rain_verdict(diff):
+    """Chênh lệch (phút) khi mưa so với khi khô -> (câu ngắn, màu nền, màu chữ)."""
+    if diff != diff:
+        return "Chưa có giờ mưa", "#f1f3f5", "#868e96"
+    if diff >= RAIN_SMALL:
+        return f"Chậm hơn {vn_num(diff)} phút", "#ffd8a8", "#b35900"
+    if diff <= -RAIN_SMALL:
+        return f"Nhanh hơn {vn_num(-diff)} phút", "#d0ebff", "#1864ab"
+    return "Gần như không đổi", "#f1f3f5", "#495057"
+
+
+def rain_trust(wet_hours):
+    """Số giờ mưa đã quan sát -> (mức tin cậy, màu chữ)."""
+    for least, name, color in RAIN_TRUST:
+        if wet_hours >= least:
+            return f"{name} ({wet_hours} giờ mưa)", color
+    return f"{RAIN_TRUST[-1][1]} ({wet_hours} giờ mưa)", RAIN_TRUST[-1][2]
+
+
+def rain_summary(t, days, first_day):
+    """Vài câu kết luận bằng lời cho bảng mưa. t: wx.rain_table (cột road_name, raw, wet_hours)."""
+    known = t.dropna(subset=["raw"])
+    if known.empty:
+        return []
+    hours = int(known["wet_hours"].max())
+    avg = float((known["raw"] * known["wet_hours"]).sum() / known["wet_hours"].sum())
+    if avg >= RAIN_SMALL:
+        overall = f"các tuyến **chậm hơn** bình thường trung bình khoảng **{vn_num(avg)} phút**"
+    elif avg <= -RAIN_SMALL:
+        overall = (f"các tuyến lại **nhanh hơn** bình thường khoảng **{vn_num(-avg)} phút** "
+                   "(có thể vì ít người ra đường)")
+    else:
+        overall = f"các tuyến **gần như không chậm thêm** (trung bình {fmt_min(avg, True)} phút)"
+    lines = [f"Trong **{hours} giờ mưa** ({days} ngày, từ {first_day:%d/%m}) mà hệ thống đã quan sát, "
+             f"khi mưa {overall}."]
+    slow = known[known["raw"] >= RAIN_SMALL].sort_values("raw", ascending=False).head(3)
+    if len(slow):
+        lines.append("Bị ảnh hưởng nhiều nhất: " + ", ".join(
+            f"**{r.road_name}** (chậm hơn {vn_num(r.raw)} phút)" for r in slow.itertuples()) + ".")
+    if days < wx.MIN_WET_DAYS:
+        lines.append(f"⚠️ Mới có {days} ngày mưa, cần khoảng {wx.MIN_WET_DAYS} ngày mới đủ để kết luận chắc chắn: "
+                     "các con số dưới đây có thể còn thay đổi nhiều.")
+    return lines
+
+
 def render_rain(lo, lengths):
     """Mưa làm mỗi tuyến chậm thêm bao nhiêu: so giờ mưa với giờ khô, trên toàn bộ dữ liệu (không theo kỳ)."""
-    st.markdown("##### Khi trời mưa (toàn bộ dữ liệu)")
+    st.markdown("##### Mưa ảnh hưởng thế nào tới từng tuyến?")
     rain = data.rain_series()
     if rain is None:
         st.info("Chưa có dữ liệu thời tiết: chạy `python -m pipeline weather` (Airflow tự chạy mỗi 10 phút).")
@@ -230,38 +279,55 @@ def render_rain(lo, lengths):
     end = datetime.combine(date.today() + timedelta(days=1), datetime.min.time())
     s = fc.hourly_series(metrics.with_km(data.load_hourly(datetime.combine(lo, datetime.min.time()), end), lengths))
     wet = wx.wet_flags(rain, s["ts"])
-    anomaly = s[["road_name"]].assign(anom=s["y"] - fc.expected(s, s)["expected"])
-    t = wx.rain_table(anomaly, wet)
-    days = wx.wet_days(s["ts"], wet)
     if not wet.any():
         st.caption("Chưa có giờ mưa nào trùng với lúc đang thu dữ liệu giao thông.")
         return
-    def signed(x):  # "+0,4"; số rất gần 0 hiện "0,0" thay vì "-0,0"
-        return "—" if x != x else fmt_min(0.0 if abs(x) < 0.05 else x, True)
+    anomaly = s[["road_name"]].assign(anom=s["y"] - fc.expected(s, s)["expected"])
+    t = wx.rain_table(anomaly, wet).sort_values("raw", ascending=False, na_position="last")
+    days = wx.wet_days(s["ts"], wet)
+    st.markdown("\n".join(f"- {line}" for line in rain_summary(t, days, s["ts"].min())))
 
-    table = pd.DataFrame({
-        "road_name": t["road_name"],
-        "wet": t["wet_anom"].map(signed),
-        "dry": t["dry_anom"].map(signed),
-        "effect": t["effect"].map(signed),
-        "hours": [f"{w} / {w + d}" for w, d in zip(t["wet_hours"], t["dry_hours"])],
-    })
+    verdicts = [rain_verdict(x) for x in t["raw"]]
+    trusts = [rain_trust(int(h)) for h in t["wet_hours"]]
+    table = pd.DataFrame({"road_name": t["road_name"].values, "verdict": [v[0] for v in verdicts],
+                          "trust": [tr[0] for tr in trusts]})
+    css = pd.DataFrame({"road_name": "", "verdict": [f"background-color: {v[1]}; color: {v[2]}; font-weight: 600"
+                                                     for v in verdicts],
+                        "trust": [f"color: {tr[1]}" for tr in trusts]})
     st.dataframe(
-        table, hide_index=True, width="stretch", height=35 * (len(table) + 1) + 3,
+        table.style.apply(lambda _: css, axis=None), hide_index=True, width="stretch",
+        height=35 * (len(table) + 1) + 3,
         column_config={
             "road_name": "Tuyến đường",
-            "wet": st.column_config.TextColumn(
-                "Lúc mưa (phút)", help="Chậm hơn mức thường gặp (cùng tuyến, cùng giờ, cùng loại ngày) trung bình "
-                                       "bao nhiêu phút trong các giờ mưa"),
-            "dry": st.column_config.TextColumn("Lúc khô (phút)", help="Như cột trước, trong các giờ không mưa"),
-            "effect": st.column_config.TextColumn(
-                "Ảnh hưởng của mưa (phút)",
-                help=f"Lúc mưa trừ lúc khô, đã thu nhỏ về 0 khi ít giờ mưa (coi như có thêm {wx.RAIN_SHRINK:.0f} "
-                     "giờ mưa không chậm thêm): ít mẫu thì tin ít"),
-            "hours": st.column_config.TextColumn("Giờ mưa / giờ có dữ liệu"),
+            "verdict": st.column_config.TextColumn(
+                "Khi mưa, tuyến này…", help="So với lúc trời khô, cùng tuyến, cùng giờ trong ngày, cùng loại ngày"),
+            "trust": st.column_config.TextColumn(
+                "Độ tin cậy", help="Càng nhiều giờ mưa đã quan sát thì con số càng đáng tin (từ 20 giờ: khá)"),
         })
-    used = ("đã được tính vào dự báo 3 giờ tới (tab Tổng quan)" if days >= wx.MIN_WET_DAYS else
-            f"chưa tính vào dự báo vì mới có {days}/{wx.MIN_WET_DAYS} ngày mưa trùng với dữ liệu giao thông")
-    st.caption(f"Giờ mưa = lượng mưa từ {vn_num(wx.WET_MM)} mm/giờ trở lên (Open-Meteo, điểm giữa nội thành). "
-               f"Số dương = chậm hơn bình thường. Ảnh hưởng của mưa {used}. Dữ liệu còn ít giờ mưa nên chỉ để tham "
-               "khảo: mưa vào giờ cao điểm và mưa đêm khác nhau nhiều.")
+    st.caption(f"Giờ mưa = mưa từ {vn_num(wx.WET_MM)} mm/giờ trở lên (Open-Meteo). Chênh dưới "
+               f"{vn_num(RAIN_SMALL)} phút coi là gần như không đổi.")
+    with st.expander("Cách tính và số liệu chi tiết"):
+        used = ("đã được tính vào dự báo 3 giờ tới (tab Tổng quan)" if days >= wx.MIN_WET_DAYS else
+                f"chưa tính vào dự báo 3 giờ tới, chờ đủ {wx.MIN_WET_DAYS} ngày mưa")
+        st.markdown(
+            "- Mỗi giờ của một tuyến được so với **mức thường gặp** của chính tuyến đó vào cùng giờ trong ngày, "
+            "cùng loại ngày (ngày đi làm / ngày nghỉ). Ví dụ 8h sáng thứ Hai luôn đông, nên chỉ so với các 8h "
+            "sáng ngày đi làm khác.\n"
+            "- **Chênh khi mưa** = (giờ mưa chậm hơn mức thường gặp bao nhiêu) − (giờ khô chậm hơn mức thường gặp "
+            "bao nhiêu).\n"
+            f"- **Ảnh hưởng dùng cho dự báo**: như trên nhưng thu nhỏ về 0 khi ít giờ mưa (coi như có thêm "
+            f"{wx.RAIN_SHRINK:.0f} giờ mưa không chậm thêm), để vài giờ mưa lẻ không làm dự báo lệch; hiện "
+            f"{used}.\n"
+            "- Thời tiết lấy một điểm giữa nội thành, nên mưa rào cục bộ có thể không khớp từng tuyến.")
+
+        def signed(x):  # "+0,4"; số rất gần 0 hiện "0,0" thay vì "-0,0"
+            return "—" if x != x else fmt_min(0.0 if abs(x) < 0.05 else x, True)
+
+        st.dataframe(pd.DataFrame({
+            "Tuyến đường": t["road_name"].values,
+            "Lúc mưa (phút so với thường gặp)": t["wet_anom"].map(signed).values,
+            "Lúc khô (phút so với thường gặp)": t["dry_anom"].map(signed).values,
+            "Chênh khi mưa": t["raw"].map(signed).values,
+            "Ảnh hưởng dùng cho dự báo": t["effect"].map(signed).values,
+            "Giờ mưa / giờ có dữ liệu": [f"{w} / {w + d}" for w, d in zip(t["wet_hours"], t["dry_hours"])],
+        }), hide_index=True, width="stretch")
