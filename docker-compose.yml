@@ -85,6 +85,20 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # Chia sẻ dashboard ra internet bằng Cloudflare Quick Tunnel (không cần tài khoản, không mở cổng router).
+  # CHỈ dashboard được đưa ra ngoài; Airflow và MySQL vẫn chỉ mở trong máy. Không tự chạy cùng hệ thống:
+  #   bật:     docker compose --profile share up -d tunnel
+  #   xem link: ./scripts/share-link.sh   (link https://....trycloudflare.com, đổi mỗi lần tunnel khởi động lại)
+  #   tắt:     docker compose stop tunnel
+  tunnel:
+    image: cloudflare/cloudflared:2026.12.2
+    container_name: traffic_tunnel
+    profiles: ["share"]
+    command: ["tunnel", "--no-autoupdate", "--url", "http://dashboard:8501"]
+    depends_on:
+      - dashboard
+    restart: unless-stopped
+
 volumes:
   mysql_data:
   airflow_home:

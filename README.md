@@ -17,6 +17,7 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 - [Chạy dự án](#chạy-dự-án)
 - [Kiểm thử](#kiểm-thử)
 - [Airflow](#airflow)
+- [Chia sẻ dashboard qua internet](#chia-sẻ-dashboard-qua-internet)
 - [Chạy 24/7 trên máy chủ](#chạy-247-trên-máy-chủ)
 - [Dự báo ùn tắc](#dự-báo-ùn-tắc)
 - [Dữ liệu cho người phân tích](#dữ-liệu-cho-người-phân-tích)
@@ -88,6 +89,7 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 │   ├── charts.py                  #   dựng biểu đồ Plotly
 │   ├── format.py, theme.py        #   định dạng số/giờ kiểu Việt Nam, màu sắc
 │   └── tabs/                      #   overview (+ forecast: dự báo 3 giờ tới), traffic_map (+ incidents: danh sách sự cố), history, reports, datasets
+├── scripts/share-link.sh          # in link chia sẻ dashboard (Cloudflare Tunnel)
 ├── tests/                         # pytest (không cần MySQL hay API key)
 ├── .github/workflows/ci.yml       # GitHub Actions: ruff + pytest mỗi lần push
 ├── db/init.sql                    # Tạo toàn bộ bảng khi MySQL khởi động lần đầu
@@ -347,6 +349,19 @@ REST API của Airflow trong Compose chấp nhận đăng nhập bằng tài kho
 curl -u admin:$AIRFLOW_ADMIN_PASSWORD -X POST -H 'Content-Type: application/json' -d '{}' \
   http://localhost:8080/api/v1/dags/hanoi_traffic_master_pipeline/dagRuns
 ```
+
+## Chia sẻ dashboard qua internet
+
+Người khác không cần clone dự án: chỉ cần một đường link. Dịch vụ `tunnel` trong `docker-compose.yml` dùng Cloudflare Quick Tunnel (miễn phí, không cần tài khoản, không mở cổng router) để đưa **riêng dashboard** ra internet; Airflow và MySQL vẫn chỉ mở trong máy.
+
+```bash
+docker compose --profile share up -d tunnel   # bật (không tự chạy cùng hệ thống)
+./scripts/share-link.sh                       # in link https://....trycloudflare.com
+docker compose stop tunnel                    # tắt, link ngừng hoạt động
+```
+
+- Ai có link cũng xem được dashboard (chỉ xem, không sửa được dữ liệu). Link đổi mỗi lần tunnel khởi động lại (máy bật lại, chạy lại lệnh bật), nên phải gửi lại link mới.
+- Link chỉ sống khi máy đang bật. Cần link cố định hoặc giới hạn người xem (Cloudflare Access): tạo tài khoản Cloudflare và một tên miền, rồi dùng named tunnel thay cho Quick Tunnel.
 
 ## Chạy 24/7 trên máy chủ
 
