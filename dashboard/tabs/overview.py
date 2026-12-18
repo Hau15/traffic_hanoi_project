@@ -6,6 +6,7 @@ from analytics.incidents import INCIDENT_NEAR_M, SERIOUS, incidents_per_road
 from analytics.metrics import SLOW_MIN, with_minutes
 from dashboard import charts, data
 from dashboard.format import fmt_min, vn_num, vn_time
+from dashboard.tabs import forecast
 from dashboard.tabs.traffic_map import render_city_summary
 
 LENGTH_NOTE = ("Thời gian tính trên đoạn đường mà API đo (độ dài ghi trong bảng). Với 4 tuyến nguồn HERE, "
@@ -32,6 +33,7 @@ def render(current):
     st.plotly_chart(charts.delay_bar_chart(timed.sort_values("delay")), width="stretch")
     render_table(df)
     st.caption(LENGTH_NOTE)
+    forecast.render(list(df["road_name"]))
 
 
 def render_yesterday(timed, latest, lengths):
