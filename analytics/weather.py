@@ -1,4 +1,6 @@
 """Thời tiết và giao thông: giờ nào tính là mưa, mô tả thời tiết, mưa làm mỗi tuyến chậm thêm bao nhiêu."""
+import math
+
 import pandas as pd
 
 WET_MM = 0.5        # lượng mưa trong giờ (mm) từ mức này trở lên thì tính là "giờ mưa" (mưa nhỏ trở lên)
@@ -63,3 +65,56 @@ def rain_table(anomaly, wet):
     out["raw"] = out["wet_anom"] - out["dry_anom"]
     out["effect"] = rain_effect(anomaly, wet).reindex(out.index)
     return out.reset_index().sort_values("effect", ascending=False, na_position="last")
+
+
+# ---------- Bản đồ: dải thời tiết và lớp mưa dự báo ----------
+
+_ICONS = [((0,), "☀️"), ((1, 2), "🌤️"), ((3,), "☁️"), ((45, 48), "🌫️"), ((51, 53, 55, 56, 57, 61, 80), "🌦️"),
+          ((63, 65, 66, 67, 81, 82), "🌧️"), ((95, 96, 99), "⛈️")]
+CODE_ICON = {c: icon for codes, icon in _ICONS for c in codes}
+
+# Lượng mưa trong giờ (mm) -> (từ, tên, màu RGB); dưới mốc đầu thì không tô (để không che bản đồ khi trời khô)
+RAIN_LEVELS = [(0.1, "Mưa rất nhỏ", (116, 192, 252)), (WET_MM, "Mưa nhỏ", (77, 171, 247)),
+               (2.0, "Mưa vừa", (28, 126, 214)), (HEAVY_MM, "Mưa to", (24, 100, 171))]
+
+
+def icon(code, precipitation=None):
+    """Biểu tượng thời tiết; giờ có mưa từ WET_MM mà mã thời tiết chưa nói mưa thì vẫn hiện 🌧️."""
+    base = CODE_ICON.get(int(code), "") if code == code and code is not None else ""
+    if precipitation is not None and precipitation == precipitation and precipitation >= WET_MM \
+            and base not in ("🌦️", "🌧️", "⛈️"):
+        return "🌧️"
+    return base
+
+
+def rain_level(mm):
+    """Lượng mưa -> (tên, màu RGB), hoặc None nếu dưới mức tô màu."""
+    found = None
+    for start, name, rgb in RAIN_LEVELS:
+        if mm == mm and mm >= start:
+            found = (name, rgb)
+    return found
+
+
+def area_squares(cells, bbox, step=0.005):
+    """Tô vùng mưa: chia `bbox` thành ô vuông `step` độ, mỗi ô vuông lấy lượng mưa của ô thời tiết gần nhất.
+
+    cells: DataFrame lat, lon, precipitation_mm (tâm các ô của mô hình thời tiết, xếp so le nên không vẽ thẳng
+    được thành ô vuông). Open-Meteo cũng gán mỗi điểm cho ô gần nhất, nên ranh giới vẽ ra khớp với dữ liệu.
+    Trả về DataFrame: polygon ([[lon, lat], ...] 4 góc), precipitation_mm; chỉ những ô vuông có mưa đủ tô.
+    """
+    if cells.empty:
+        return pd.DataFrame(columns=["polygon", "precipitation_mm"])
+    west, south, east, north = bbox
+    lats = pd.Series([south + step * (i + 0.5) for i in range(int(round((north - south) / step)))])
+    lons = pd.Series([west + step * (j + 0.5) for j in range(int(round((east - west) / step)))])
+    grid = pd.merge(lats.rename("lat").to_frame(), lons.rename("lon").to_frame(), how="cross")
+    scale = math.cos(math.radians((south + north) / 2))  # 1 độ kinh = cos(vĩ độ) độ vĩ về khoảng cách
+    clat, clon = cells["lat"].to_numpy(float), cells["lon"].to_numpy(float)
+    d2 = (grid["lat"].to_numpy()[:, None] - clat) ** 2 + ((grid["lon"].to_numpy()[:, None] - clon) * scale) ** 2
+    grid["precipitation_mm"] = cells["precipitation_mm"].to_numpy(float)[d2.argmin(axis=1)]
+    grid = grid[grid["precipitation_mm"] >= RAIN_LEVELS[0][0]]
+    half = step / 2
+    grid["polygon"] = [[[o - half, a - half], [o + half, a - half], [o + half, a + half], [o - half, a + half]]
+                       for a, o in zip(grid["lat"], grid["lon"])]
+    return grid[["polygon", "precipitation_mm"]].reset_index(drop=True)

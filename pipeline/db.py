@@ -109,6 +109,17 @@ def ensure_schema(cur):
             updated_at DATETIME NOT NULL
         )
     """)
+    # Mưa theo ô của mô hình thời tiết (~8 × 9 km) quanh nội thành, cho lớp "Mưa dự báo" của tab Bản đồ
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS weather_area_hourly (
+            hour_start DATETIME NOT NULL,
+            lat DECIMAL(8, 5) NOT NULL,
+            lon DECIMAL(8, 5) NOT NULL,
+            precipitation_mm FLOAT NOT NULL,
+            updated_at DATETIME NOT NULL,
+            PRIMARY KEY (hour_start, lat, lon)
+        )
+    """)
     # Thống kê theo ngày/tuần/tháng/năm trên dashboard lọc fact_flow theo khoảng thời gian
     if _table_exists(cur, "fact_flow"):
         _add_index_if_missing(cur, "fact_flow", "idx_flow_time", "record_time")

@@ -1,5 +1,6 @@
 """Tab Bản đồ: lưới toàn nội thành (ô H3) và các tuyến tô màu theo tỉ lệ tốc độ, kèm điểm sự cố
-(rê chuột để xem chi tiết); bên dưới là danh sách sự cố (dashboard/tabs/incidents.py)."""
+(rê chuột để xem chi tiết) và lớp mưa dự báo; dải thời tiết phía trên bản đồ (chọn giờ cho lớp mưa);
+bên dưới là danh sách sự cố (dashboard/tabs/incidents.py)."""
 from datetime import datetime, timedelta
 
 import pandas as pd
@@ -7,11 +8,13 @@ import pydeck as pdk
 import streamlit as st
 
 from analytics import grid
+from analytics import weather as wx
 from analytics.incidents import MAGNITUDE
 from dashboard import data
 from dashboard.tabs import incidents
 from dashboard.format import vn_num, vn_time
 from dashboard.theme import GRADIENT, INCIDENT_RGB, ratio_to_rgb
+from pipeline.sources.weather import AREA_BBOX
 from roads import ALL_ROADS, HANOI_CENTER
 
 # Streamlit hiển thị giá trị trong tooltip dưới dạng chữ thuần (HTML bị escape), nên
@@ -37,6 +40,8 @@ def road_tooltip(row):
 
 
 GRID_STALE_AFTER = timedelta(minutes=30)
+RAIN_HOURS = 4          # dải thời tiết: giờ hiện tại + 3 giờ tới (như bảng dự báo ở tab Tổng quan)
+RAIN_ALPHA = 150
 CLOSED_RGB = [120, 120, 120]   # ô mà mọi đoạn đường đang đóng: không có tốc độ
 
 
@@ -117,6 +122,89 @@ def legend(show_grid):
 </div>""", unsafe_allow_html=True)
 
 
+def strip_hours(now_hour, rain_hours, n=RAIN_HOURS, ahead=24):
+    """Các giờ của dải thời tiết: bây giờ + (n - 1) giờ tới; nếu các giờ đó không mưa ở đâu cả nhưng trong
+    `ahead` giờ tới có mưa thì thêm giờ mưa gần nhất (để người dùng có cái mà xem). Trả về (giờ, giờ mưa tới)."""
+    hours = [now_hour + pd.Timedelta(hours=k) for k in range(n)]
+    wet = rain_hours.index[rain_hours["wet"] > 0] if len(rain_hours) else pd.DatetimeIndex([])
+    if any(t in wet for t in hours):
+        return hours, None
+    later = [t for t in wet if hours[-1] < t <= now_hour + pd.Timedelta(hours=ahead)]
+    return (hours + [later[0]], later[0]) if later else (hours, None)
+
+
+def strip_label(t, w, now_hour, rain_hours, next_rain=None):
+    """Một ô của dải thời tiết: 'Bây giờ ☁️ 19°C', '21h 🌦️ 18°C · mưa tới 💧'. Nhiệt độ, biểu tượng: điểm giữa
+    nội thành; 💧 = có khu vực mưa trong giờ đó (theo lớp mưa)."""
+    head = "Bây giờ" if t == now_hour else f"{t:%H}h"
+    if t != now_hour and t.normalize() != now_hour.normalize():
+        head = f"{t:%H}h ngày mai"
+    if t in w.index:
+        r = w.loc[t]
+        head += f" {wx.icon(r['weather_code'], r['precipitation_mm'])} {r['temperature_c']:.0f}°C"
+    wet = t in rain_hours.index and rain_hours.loc[t, "wet"] > 0
+    return head + (" · mưa tới" if t == next_rain else "") + (" 💧" if wet else "")
+
+
+def rain_status(hour, rain_hours, next_rain):
+    """Một câu ngay dưới dải chọn giờ: giờ đang chọn có mưa ở đâu không, nếu không thì mưa gần nhất lúc nào."""
+    if hour not in rain_hours.index:
+        return "info", f"Chưa có số liệu mưa theo khu vực cho {hour:%H}h (job weather chưa chạy tới giờ này)."
+    r = rain_hours.loc[hour]
+    if r["wet"] > 0:
+        return "rain", (f"🌧️ Lúc {hour:%H}h dự báo có mưa ở **{int(r['wet'])}/{int(r['areas'])} khu vực** "
+                        f"(tô xanh trên bản đồ), nhiều nhất {vn_num(r['max_mm'])} mm.")
+    text = f"Lúc {hour:%H}h dự báo **không mưa** ở khu vực nào, nên bản đồ không tô xanh."
+    if next_rain is not None:
+        text += f" Mưa gần nhất: khoảng **{next_rain:%H}h**, bấm ô {next_rain:%H}h ở trên để xem."
+    elif not (rain_hours["wet"] > 0).any():
+        text += " Trong 24 giờ tới cũng chưa thấy mưa."
+    return "info", text
+
+
+def render_weather_strip(show_rain):
+    """Dải thời tiết bây giờ + 3 giờ tới (+ giờ mưa gần nhất); khi bật lớp mưa thì cũng là nút chọn giờ cho lớp đó,
+    kèm một câu cho biết giờ đã chọn có mưa không. Trả về giờ đã chọn."""
+    w = data.load_weather()
+    now_hour = pd.Timestamp.now().floor("h")
+    rain_hours = data.load_rain_hours(now_hour, now_hour + pd.Timedelta(hours=25))
+    hours, next_rain = strip_hours(now_hour, rain_hours)
+    if not any(t in w.index for t in hours) and rain_hours.empty:
+        st.caption("Chưa có dữ liệu thời tiết (job weather chưa chạy).")
+        return None
+    picked = st.segmented_control(
+        "Thời tiết Hà Nội" + (" · chọn giờ để xem mưa dự báo trên bản đồ" if show_rain else ""),
+        hours, default=now_hour, key="map_rain_hour",
+        format_func=lambda t: strip_label(t, w, now_hour, rain_hours, next_rain),
+        help="Biểu tượng, nhiệt độ: Open-Meteo, điểm giữa nội thành. 💧 = có khu vực dự báo mưa trong giờ đó.")
+    picked = picked or now_hour
+    if show_rain:
+        kind, text = rain_status(picked, rain_hours, next_rain)
+        (st.markdown if kind == "rain" else st.info)(text)
+    return picked
+
+
+def rain_layer(hour):
+    """Lớp mưa dự báo: vùng tô xanh theo lượng mưa trong giờ `hour` (không bắt rê chuột để không che lưới)."""
+    areas = data.load_rain_areas(hour)
+    squares = wx.area_squares(areas, AREA_BBOX)
+    if squares.empty:
+        return None, areas
+    squares["color"] = [list(wx.rain_level(mm)[1]) + [RAIN_ALPHA] for mm in squares["precipitation_mm"]]
+    return pdk.Layer("PolygonLayer", squares[["polygon", "color"]], get_polygon="polygon",
+                     get_fill_color="color", stroked=False, pickable=False), areas
+
+
+def rain_legend():
+    swatch = "display:inline-block;width:12px;height:12px;border-radius:2px;vertical-align:middle;margin:0 4px 0 10px"
+    chips = " ".join(f'<span style="{swatch};background:rgb{rgb}"></span>{name} (≥ {vn_num(start)} mm)'
+                     for start, name, rgb in wx.RAIN_LEVELS)
+    st.markdown(f'<div style="font-size:0.85rem"><b>Mưa dự báo</b>:{chips}'
+                '<br/><span style="opacity:.75">Mỗi khu vực ~8 × 9 km (ô của mô hình thời tiết Open-Meteo): '
+                "đủ để thấy mưa sắp kéo vào phía nào của thành phố, không chính xác tới từng con phố.</span></div>",
+                unsafe_allow_html=True)
+
+
 def render(current):
     df = current.copy()
     df["color"] = df["ratio"].map(ratio_to_rgb)
@@ -136,6 +224,9 @@ def render(current):
         show_grid = st.toggle("Hiện toàn bộ nội thành", value=True, key="map_grid",
                               help="Mọi con đường trong khoảng Vành đai 3 (TomTom), gom theo ô lục giác ~0,1 km²")
         show_incidents = st.toggle("Hiện sự cố giao thông", value=True, key="map_incidents")
+        show_rain = st.toggle("Hiện mưa dự báo", value=True, key="map_rain",
+                              help="Tô xanh những khu vực dự báo có mưa trong giờ chọn ở dải thời tiết")
+    rain_hour = render_weather_strip(show_rain)
 
     # Viền tối dưới đường màu giúp tuyến đường nổi trên nền bản đồ.
     # Chỉ gửi các cột cần vẽ sang trình duyệt (pydeck hiểu chuỗi là biểu thức, nên
@@ -153,7 +244,10 @@ def render(current):
                   get_line_color=[40, 40, 40], stroked=True, line_width_min_pixels=1,
                   get_radius=250, radius_min_pixels=6, pickable=True),
     ]
-    grid_layers, incident_layers = [], []
+    grid_layers, incident_layers, rain_layers, rain_areas = [], [], [], None
+    if show_rain and rain_hour is not None:
+        layer, rain_areas = rain_layer(rain_hour)
+        rain_layers = [layer] if layer is not None else []
     if show_grid:
         cells = data.load_latest_cells()
         render_city_summary(grid.city_summary(cells))
@@ -174,8 +268,8 @@ def render(current):
                 get_line_color=[255, 255, 255], stroked=True, line_width_min_pixels=1, pickable=True))
 
     deck = pdk.Deck(
-        # Thứ tự vẽ từ dưới lên: lưới nền -> chấm sự cố -> 17 tuyến (không bị che màu)
-        layers=grid_layers + incident_layers + road_layers,
+        # Thứ tự vẽ từ dưới lên: lưới nền -> mưa (trong suốt) -> chấm sự cố -> 17 tuyến (không bị che màu)
+        layers=grid_layers + rain_layers + incident_layers + road_layers,
         initial_view_state=pdk.ViewState(latitude=HANOI_CENTER[0], longitude=HANOI_CENTER[1], zoom=11.5),
         map_style="light",
         tooltip=TOOLTIP,
@@ -183,5 +277,7 @@ def render(current):
     with map_box:
         st.pydeck_chart(deck, width="stretch", height=560)
         legend(show_grid)
+        if rain_areas is not None:
+            rain_legend()
         if not unknown.empty:
             st.caption("Chưa có tọa độ trong roads.py: " + ", ".join(unknown["road_name"]))

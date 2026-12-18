@@ -76,3 +76,40 @@ def test_forecast_adds_rain_effect_only_for_rainy_hours():
     assert with_rain["wet_1"].iloc[0] and not with_rain["wet_2"].iloc[0]   # 9h mưa, 10h khô
     assert with_rain["pred_1"].iloc[0] > plain["pred_1"].iloc[0] + 0.5      # giờ mưa: dự báo chậm hơn
     assert with_rain["pred_2"].iloc[0] == pytest.approx(plain["pred_2"].iloc[0])  # giờ khô: như cũ
+
+
+def test_icons():
+    assert wx.icon(3, 0.0) == "☁️" and wx.icon(63, 2.0) == "🌧️" and wx.icon(95) == "⛈️"
+    assert wx.icon(3, 1.0) == "🌧️"       # mưa đủ lớn mà mã thời tiết chỉ nói nhiều mây
+    assert wx.icon(float("nan")) == ""
+
+
+def test_rain_levels():
+    assert wx.rain_level(0.05) is None
+    assert [wx.rain_level(x)[0] for x in (0.2, 0.5, 3.0, 4.0)] == ["Mưa rất nhỏ", "Mưa nhỏ", "Mưa vừa", "Mưa to"]
+
+
+def test_area_squares_take_nearest_cell_and_skip_dry():
+    # Hai ô thời tiết: phía tây mưa 2 mm, phía đông khô. Vùng 0,02° × 0,01°, ô vuông 0,005° -> 4 × 2 ô vuông.
+    cells = pd.DataFrame({"lat": [21.0, 21.0], "lon": [105.80, 105.82], "precipitation_mm": [2.0, 0.0]})
+    sq = wx.area_squares(cells, (105.80, 20.995, 105.82, 21.005))
+    assert len(sq) == 4 and (sq["precipitation_mm"] == 2.0).all()           # chỉ nửa phía tây được tô
+    assert max(x for poly in sq["polygon"] for x, _ in poly) == pytest.approx(105.81)
+    assert wx.area_squares(cells.iloc[0:0], (105.80, 20.995, 105.82, 21.005)).empty
+
+
+def test_discovery_points_cover_bbox():
+    from pipeline.sources import weather as src
+    pts = src.discovery_points((105.70, 20.92, 105.74, 20.96), 0.02)
+    assert len(pts) == 9 and pts[0] == (20.92, 105.70) and pts[-1] == (20.96, 105.74)
+
+
+def test_fetch_areas_dedupes_points_in_same_cell(monkeypatch):
+    from pipeline.sources import weather as src
+    loc = {"latitude": 21.05448, "longitude": 105.807106,
+           "hourly": {"time": ["2026-12-18T13:00", "2026-12-18T14:00"], "precipitation": [0.0, None]}}
+    other = {**loc, "longitude": 105.898476, "hourly": {"time": ["2026-12-18T13:00"], "precipitation": [1.2]}}
+    monkeypatch.setattr(src, "get_json", lambda url, params: [loc, loc, other])
+    out = src.fetch_areas([(21.05, 105.80), (21.06, 105.81), (21.05, 105.90)])
+    assert out == {(21.05448, 105.80711): [(datetime(2026, 12, 18, 13), 0.0)],    # giờ chưa có số thì bỏ
+                   (21.05448, 105.89848): [(datetime(2026, 12, 18, 13), 1.2)]}

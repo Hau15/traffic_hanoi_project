@@ -103,3 +103,12 @@ CREATE TABLE IF NOT EXISTS `weather_hourly` (
   `updated_at` datetime NOT NULL,
   PRIMARY KEY (`hour_start`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `weather_area_hourly` (
+  `hour_start` datetime NOT NULL,
+  `lat` decimal(8,5) NOT NULL,
+  `lon` decimal(8,5) NOT NULL,
+  `precipitation_mm` float NOT NULL,
+  `updated_at` datetime NOT NULL,
+  PRIMARY KEY (`hour_start`,`lat`,`lon`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

@@ -38,7 +38,7 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 - Bảng tổng hợp theo giờ (data mart) và view cho người phân tích, tải CSV ở tab **Dữ liệu**.
 - Báo cáo ngày và tuần tự động (Markdown) mỗi đêm, xem ở tab **Báo cáo**.
 - Dự báo 3 giờ tới số phút chậm thêm của từng tuyến, kèm độ chính xác thử lại trên dữ liệu cũ (xem [Dự báo ùn tắc](#dự-báo-ùn-tắc)).
-- Thời tiết Hà Nội theo giờ (Open-Meteo, không cần key) và lịch ngày lễ Việt Nam (tự tính lịch âm): biết hôm nay có mưa / nghỉ lễ không, mưa làm từng tuyến chậm thêm bao nhiêu, dự báo tách ngày đi làm với ngày nghỉ (xem [Thời tiết và ngày lễ](#thời-tiết-và-ngày-lễ)).
+- Thời tiết Hà Nội theo giờ (Open-Meteo, không cần key) và lịch ngày lễ Việt Nam (tự tính lịch âm): biết hôm nay có mưa / nghỉ lễ không, bản đồ mưa dự báo 3 giờ tới, mưa làm từng tuyến chậm thêm bao nhiêu, dự báo tách ngày đi làm với ngày nghỉ (xem [Thời tiết và ngày lễ](#thời-tiết-và-ngày-lễ)).
 - Kiểm tra chất lượng dữ liệu mỗi lần chạy, và tự dọn dữ liệu chi tiết cũ mỗi đêm để database không phình (xem [Dung lượng dữ liệu](#dung-lượng-dữ-liệu)).
 - Dashboard 5 tab, số liệu tính bằng **phút**: thời gian đi hết đoạn đường mà API đo và số phút chậm thêm so với lúc đường vắng. Hai tab tình hình hiện tại (**Tổng quan**, **Bản đồ**) tự làm mới mỗi 60 giây; ba tab phân tích (**Lịch sử**, **Báo cáo**, **Dữ liệu**) không bị làm mới giữa chừng. Chỉ tab đang mở mới chạy, tab đang mở nằm trên URL (`?tab=...`), và có cảnh báo khi dữ liệu ngừng cập nhật quá 30 phút. **Tổng quan**: tuyến chậm nhất, số tuyến chậm thêm từ 3 phút, sự cố trên tuyến, tình hình toàn nội thành, so với cùng giờ hôm qua, và **dự báo 3 giờ tới** số phút chậm thêm của từng tuyến (mức thường gặp theo giờ và loại ngày cộng phần đang lệch so với bình thường, nhạt dần mỗi giờ; kèm sai số khi thử lại trên dữ liệu cũ, xem `analytics/forecast.py`). **Bản đồ**: lưới toàn nội thành và 17 tuyến tô màu theo tốc độ, chấm sự cố; bên dưới là danh sách sự cố toàn Hà Nội, lọc theo mức độ và tên đường (lọc luôn các chấm trên bản đồ). **Lịch sử**: xem theo **ngày** (chọn trên lịch, mặc định hôm nay, so với cùng thứ tuần trước) hoặc theo **tuần** (chọn trong danh sách, so với tuần trước): độ phủ, giờ tệ nhất, tuyến tệ nhất, giờ nên tránh/nên đi (6h–22h) của từng tuyến, số sự cố trung bình cùng lúc trên tuyến (TomTom đổi mã sự cố liên tục nên không đếm số mã); bản đồ nhiệt phút chậm thêm (hàng = tuyến) là dòng thời gian kéo ngang được: kiểu ngày mỗi cột một giờ, kiểu tuần mỗi cột một ngày (Thứ 2 → Chủ nhật); mở ra thấy đúng ngày / tuần đang chọn, kéo trục ngang để xem các ngày / tuần trước (tối đa 30 ngày / 8 tuần). **Báo cáo** và **Dữ liệu**: xem bên dưới.
 - Không có số lượng phương tiện: API TomTom/HERE đang dùng chỉ trả về tốc độ, thời gian di chuyển và mức kẹt xe; số lượt xe (ước tính) là sản phẩm riêng của TomTom (Traffic Volume / Historical Traffic Volumes).
@@ -75,7 +75,7 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 │   ├── repository.py, db.py       #   mọi câu SQL của pipeline; kết nối, tạo/bổ sung schema
 │   ├── transform.py               #   nạp sự cố mới vào Star Schema (tăng dần)
 │   ├── quality.py                 #   báo lỗi khi có tuyến lâu không có dữ liệu
-│   ├── weather.py                 #   thời tiết theo giờ (Open-Meteo) -> weather_hourly
+│   ├── weather.py                 #   thời tiết theo giờ (Open-Meteo) -> weather_hourly, weather_area_hourly
 │   ├── cleanup.py                 #   dọn dữ liệu chi tiết cũ (lưới -> Parquet trong archive/), giữ database gọn
 │   ├── rename.py                  #   đổi tên tuyến mà giữ nguyên lịch sử
 │   └── log.py                     #   logging, che API key trong mọi dòng log
@@ -86,14 +86,14 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 │   ├── metrics.py                 #   phút đi/chậm thêm, xếp hạng tuyến, so sánh công bằng
 │   ├── forecast.py                #   dự báo phút chậm thêm vài giờ tới + chấm điểm trên dữ liệu cũ
 │   ├── holidays.py                #   lịch âm (múi giờ +7) và ngày nghỉ lễ Việt Nam
-│   ├── weather.py                 #   giờ mưa, mưa làm mỗi tuyến chậm thêm bao nhiêu
+│   ├── weather.py                 #   giờ mưa, mưa làm mỗi tuyến chậm thêm bao nhiêu, tô vùng mưa trên bản đồ
 │   ├── heatmap.py                 #   lưới bản đồ nhiệt dòng thời gian (tuyến × từng giờ hoặc từng ngày)
 │   └── geo.py, incidents.py       #   độ dài đoạn đường, ghép sự cố với tuyến
 ├── dashboard/                     # Giao diện Streamlit
 │   ├── data.py                    #   MỌI câu SQL của dashboard (có cache)
 │   ├── charts.py                  #   dựng biểu đồ Plotly
 │   ├── format.py, theme.py        #   định dạng số/giờ kiểu Việt Nam, màu sắc
-│   └── tabs/                      #   overview (+ forecast: dự báo 3 giờ tới), traffic_map (+ incidents: danh sách sự cố), history, reports, datasets
+│   └── tabs/                      #   overview (+ forecast: dự báo 3 giờ tới), traffic_map (+ mưa dự báo, + incidents: danh sách sự cố), history, reports, datasets
 ├── scripts/share-link.sh          # in link chia sẻ dashboard (Cloudflare Tunnel)
 ├── tests/                         # pytest (không cần MySQL hay API key)
 ├── .github/workflows/ci.yml       # GitHub Actions: ruff + pytest mỗi lần push
@@ -281,7 +281,7 @@ python -m pipeline transform     # nạp sự cố mới vào Star Schema
 python -m pipeline marts         # bảng tổng hợp theo giờ cho người phân tích (mart_*, view v_*)
 python -m pipeline report        # báo cáo ngày + tuần còn thiếu, làm mới hôm qua và tuần vừa qua (report 2026-12-01: ngày đó và tuần chứa nó; report all: tạo lại tất cả)
 python -m pipeline quality       # kiểm tra tuyến nào lâu không có dữ liệu
-python -m pipeline weather       # thời tiết theo giờ từ Open-Meteo (lần đầu lấy lùi 92 ngày)
+python -m pipeline weather       # thời tiết theo giờ từ Open-Meteo (lần đầu lấy lùi 92 ngày) + mưa theo khu vực
 python -m pipeline cleanup       # lưới quá 60 ngày -> Parquet trong archive/ rồi xóa; sự cố thô quá 7 ngày -> xóa
 ```
 
@@ -411,6 +411,7 @@ dự báo(giờ t+k) = mức thường gặp(tuyến, loại ngày, giờ t+k) +
 **Thời tiết** (`python -m pipeline weather`, Airflow chạy mỗi 10 phút): lượng mưa, nhiệt độ, mây, độ ẩm, gió theo giờ ở điểm giữa nội thành, từ [Open-Meteo](https://open-meteo.com) (miễn phí, không cần đăng ký). Lần chạy đầu lấy lùi 92 ngày nên dữ liệu giao thông cũ cũng có thời tiết; các lần sau ghi lại 2 ngày gần nhất và dự báo 2 ngày tới. Giờ đã qua là số phân tích lại của mô hình thời tiết (không phải trạm đo).
 
 - Tab **Tổng quan**: thời tiết giờ hiện tại, báo trước nếu sắp mưa; cột giờ có 🌧 trong bảng dự báo.
+- Tab **Bản đồ**: dải thời tiết bây giờ + 3 giờ tới phía trên bản đồ (biểu tượng, nhiệt độ, lượng mưa), đồng thời là nút chọn giờ cho lớp **Mưa dự báo**: tô xanh những khu vực dự báo có mưa (đậm = mưa nhiều), bật/tắt được. Ngay dưới dải là một câu cho biết giờ đang chọn có mưa không; 3 giờ tới không mưa mà trong 24 giờ tới có thì dải thêm ô "mưa tới" để bấm xem, giờ nào có khu vực mưa thì gắn 💧. Mỗi khu vực ~8 × 9 km, đúng bằng ô của mô hình thời tiết: đủ để thấy mưa sắp kéo vào phía nào của thành phố, không chính xác tới từng con phố. Lần đầu job `weather` dò các ô quanh nội thành (khoảng 15 ô) bằng lưới điểm, sau đó mỗi lần chỉ hỏi đúng các ô đó và lưu vào `weather_area_hourly`; dashboard chỉ đọc database, không gọi API bên ngoài.
 - Tab **Lịch sử**: thời tiết và ngày lễ của ngày / tuần đang xem; mục **Khi trời mưa** so mỗi tuyến lúc mưa với lúc khô (cùng giờ, cùng loại ngày) trên toàn bộ dữ liệu.
 - **Báo cáo** ngày / tuần: số giờ mưa, tổng lượng mưa, nhiệt độ; báo cáo ngày có thêm cột mưa theo giờ.
 - "Giờ mưa" = từ 0,5 mm/giờ trở lên (`analytics/weather.py`).
@@ -448,6 +449,7 @@ Truy vấn trực tiếp bằng SQL: dùng các view `v_*` (xem bảng dưới).
 | `mart_road_hourly`, `mart_cell_hourly`, `mart_incident_hourly`, `mart_coverage_hourly` | Bảng tổng hợp theo giờ (`pipeline marts`), chỉ lưu đại lượng cộng được (tổng, số lần đo) để gộp tiếp theo ngày/tuần vẫn đúng. Tính lại 2 giờ gần nhất sau mỗi lần thu thập. |
 | `v_road_hourly`, `v_cell_hourly`, `v_incident_hourly`, `v_coverage_daily` | View dễ đọc cho người phân tích (trung bình, tỉ lệ, độ phủ `completeness`). Mô tả từng cột: `DATASETS` trong `pipeline/marts.py`, hoặc tab **Dữ liệu** của dashboard. |
 | `reports` | Báo cáo ngày và tuần dạng Markdown (`pipeline report`), khóa `(kind, period_start)`. |
+| `weather_area_hourly` | Lượng mưa theo giờ của từng ô mô hình thời tiết (~8 × 9 km) quanh nội thành, cho lớp Mưa dự báo của tab Bản đồ. |
 | `weather_hourly` | Thời tiết Hà Nội theo giờ từ Open-Meteo (`pipeline weather`): giờ đã qua và dự báo 2 ngày tới, ghi đè theo giờ. |
 | `etl_state` | Mốc `id` cuối cùng của `traffic_incidents` đã được `pipeline transform` nạp vào Star Schema. |
 

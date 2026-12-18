@@ -158,6 +158,31 @@ def load_weather():
     return w.set_index("hour_start").astype(float)
 
 
+@st.cache_data(ttl=300)
+def load_rain_areas(hour):
+    """Lượng mưa theo ô của mô hình thời tiết (lat, lon, precipitation_mm) trong giờ `hour`, và lúc cập nhật."""
+    try:
+        a = query("SELECT lat, lon, precipitation_mm, updated_at FROM weather_area_hourly WHERE hour_start = %s",
+                  (hour,))
+    except (mysql.connector.Error, pd.errors.DatabaseError):  # bảng chưa có
+        return pd.DataFrame(columns=["lat", "lon", "precipitation_mm", "updated_at"])
+    return a.astype({"lat": float, "lon": float, "precipitation_mm": float})
+
+
+@st.cache_data(ttl=300)
+def load_rain_hours(start, end):
+    """Mỗi giờ trong [start, end): số khu vực có mưa (≥ 0,1 mm), tổng số khu vực, lượng mưa lớn nhất."""
+    try:
+        h = query("""SELECT hour_start, SUM(precipitation_mm >= 0.1) AS wet, COUNT(*) AS areas,
+                            MAX(precipitation_mm) AS max_mm
+                     FROM weather_area_hourly WHERE hour_start >= %s AND hour_start < %s
+                     GROUP BY hour_start ORDER BY hour_start""", (start, end))
+    except (mysql.connector.Error, pd.errors.DatabaseError):  # bảng chưa có
+        return pd.DataFrame(columns=["wet", "areas", "max_mm"])
+    h["hour_start"] = pd.to_datetime(h["hour_start"])
+    return h.set_index("hour_start").astype({"wet": int, "areas": int, "max_mm": float})
+
+
 def rain_series():
     """Lượng mưa (mm) theo giờ cho mô hình dự báo; None nếu chưa có dữ liệu thời tiết."""
     w = load_weather()

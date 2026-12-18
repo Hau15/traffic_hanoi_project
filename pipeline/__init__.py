@@ -8,7 +8,8 @@
   marts        bảng tổng hợp theo giờ + view cho người phân tích (tăng dần) -> mart_*, v_*
   report       báo cáo ngày + tuần (Markdown) cho người phân tích -> reports; [YYYY-MM-DD | all]
   cleanup      lưới quá 60 ngày -> file Parquet (archive/) rồi xóa; sự cố thô quá 7 ngày -> xóa
-  weather      thời tiết Hà Nội theo giờ (Open-Meteo, không cần key): giờ đã qua + dự báo 2 ngày
+  weather      thời tiết Hà Nội theo giờ (Open-Meteo, không cần key): giờ đã qua + dự báo 2 ngày; mưa theo
+               khu vực ~8 × 9 km quanh nội thành                -> weather_hourly, weather_area_hourly
   quality      kiểm tra tuyến bị mất dữ liệu / sự cố quá cũ (lỗi nếu có)
   rename-road  "Tên cũ" "Tên mới": đổi tên tuyến ở mọi bảng, giữ nguyên lịch sử (xem pipeline/rename.py)
 
