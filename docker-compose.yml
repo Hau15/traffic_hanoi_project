@@ -18,6 +18,9 @@ services:
   mysql-db:
     image: mysql:8.0
     container_name: traffic_mysql
+    # Binlog (nhật ký mọi lần ghi, dùng cho sao chép sang máy khác / khôi phục tới từng thời điểm) mặc định giữ
+    # 30 ngày, to hơn cả dữ liệu thật. Dự án không dùng sao chép: giữ 3 ngày.
+    command: ["--binlog-expire-logs-seconds=259200"]
     environment:
       MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:-root}
       MYSQL_DATABASE: ${DB_NAME:-traffic_db}
@@ -62,6 +65,7 @@ services:
       # DAG chạy script trong /opt/project bằng Python của image (đã cài thư viện)
       TRAFFIC_PROJECT_DIR: /opt/project
       TRAFFIC_PYTHON: python
+      TRAFFIC_ARCHIVE_DIR: /opt/archive   # job cleanup ghi file Parquet của dữ liệu chi tiết cũ vào đây
       PYTHONDONTWRITEBYTECODE: "1"
       # Tạo sẵn tài khoản admin với mật khẩu cố định (lấy từ .env)
       _AIRFLOW_DB_MIGRATE: "true"
@@ -71,6 +75,9 @@ services:
     volumes:
       - ./:/opt/project:ro          # code dự án (chỉ đọc)
       - airflow_home:/opt/airflow   # database, log của Airflow
+      # Lưu trữ dữ liệu cũ (Parquet). Tạo trước trên máy: mkdir -p archive && chmod 777 archive
+      # (Airflow chạy bằng user khác với user của máy nên cần quyền ghi cho mọi user)
+      - ./archive:/opt/archive
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:

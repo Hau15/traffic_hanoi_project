@@ -18,8 +18,10 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 - [Kiểm thử](#kiểm-thử)
 - [Airflow](#airflow)
 - [Chạy 24/7 trên máy chủ](#chạy-247-trên-máy-chủ)
+- [Dự báo ùn tắc](#dự-báo-ùn-tắc)
 - [Dữ liệu cho người phân tích](#dữ-liệu-cho-người-phân-tích)
 - [Cấu trúc dữ liệu](#cấu-trúc-dữ-liệu)
+- [Dung lượng dữ liệu](#dung-lượng-dữ-liệu)
 - [Khắc phục sự cố](#khắc-phục-sự-cố)
 - [Hạn chế hiện tại](#hạn-chế-hiện-tại)
 - [Giấy phép](#giấy-phép)
@@ -65,6 +67,7 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 │   ├── repository.py, db.py       #   mọi câu SQL của pipeline; kết nối, tạo/bổ sung schema
 │   ├── transform.py               #   nạp sự cố mới vào Star Schema (tăng dần)
 │   ├── quality.py                 #   báo lỗi khi có tuyến lâu không có dữ liệu
+│   ├── cleanup.py                 #   dọn dữ liệu chi tiết cũ (lưới -> Parquet trong archive/), giữ database gọn
 │   ├── rename.py                  #   đổi tên tuyến mà giữ nguyên lịch sử
 │   └── log.py                     #   logging, che API key trong mọi dòng log
 ├── app.py                         # Điểm vào dashboard: streamlit run app.py
@@ -79,7 +82,7 @@ Dự án thu thập, lưu trữ, xử lý và trực quan hóa dữ liệu giao 
 │   ├── data.py                    #   MỌI câu SQL của dashboard (có cache)
 │   ├── charts.py                  #   dựng biểu đồ Plotly
 │   ├── format.py, theme.py        #   định dạng số/giờ kiểu Việt Nam, màu sắc
-│   └── tabs/                      #   overview, traffic_map (+ incidents: danh sách sự cố dưới bản đồ), history, reports, datasets
+│   └── tabs/                      #   overview (+ forecast: dự báo 3 giờ tới), traffic_map (+ incidents: danh sách sự cố), history, reports, datasets
 ├── tests/                         # pytest (không cần MySQL hay API key)
 ├── .github/workflows/ci.yml       # GitHub Actions: ruff + pytest mỗi lần push
 ├── db/init.sql                    # Tạo toàn bộ bảng khi MySQL khởi động lần đầu
@@ -185,6 +188,7 @@ Tạo file `.env` (xem [Cấu hình API](#cấu-hình-api)), rồi chạy cả h
 
 ```bash
 cp .env.example .env && chmod 600 .env   # rồi điền key thật và AIRFLOW_ADMIN_PASSWORD
+mkdir -p archive && chmod 777 archive     # nơi job cleanup lưu dữ liệu cũ (Airflow chạy bằng user khác)
 docker compose up -d --build
 ```
 
@@ -258,6 +262,7 @@ python -m pipeline transform     # nạp sự cố mới vào Star Schema
 python -m pipeline marts         # bảng tổng hợp theo giờ cho người phân tích (mart_*, view v_*)
 python -m pipeline report        # báo cáo ngày + tuần còn thiếu, làm mới hôm qua và tuần vừa qua (report 2026-12-01: ngày đó và tuần chứa nó; report all: tạo lại tất cả)
 python -m pipeline quality       # kiểm tra tuyến nào lâu không có dữ liệu
+python -m pipeline cleanup       # lưới quá 60 ngày -> Parquet trong archive/ rồi xóa; sự cố thô quá 7 ngày -> xóa
 ```
 
 Đổi tên một tuyến mà không tách lịch sử: sửa tên trong `roads.py`, rồi chạy
@@ -316,7 +321,7 @@ ingest_tomtom_tiles       ──────────────────
 ingest_tomtom_incidents ──► transform_incidents ───┘
 ```
 
-DAG thứ hai, `hanoi_traffic_reports` (`airflow/dags/reports_dag.py`), chạy 0h20 mỗi đêm: `pipeline marts` rồi `pipeline report`.
+DAG thứ hai, `hanoi_traffic_reports` (`airflow/dags/reports_dag.py`), chạy 0h20 mỗi đêm: `pipeline marts` rồi `pipeline report`, sau đó `pipeline cleanup` (dọn dữ liệu chi tiết cũ, xem [Dung lượng dữ liệu](#dung-lượng-dữ-liệu)) và xóa log Airflow cũ hơn 14 ngày.
 
 - Mỗi task chạy `python -m pipeline <job>`. Khi chạy bằng Compose, task chạy code trong `/opt/project` (thư mục dự án gắn vào container, chỉ đọc) bằng Python của image Airflow. Khi chạy Airflow trên máy, task dùng Python trong `venv/` của dự án. Có thể ghi đè bằng biến `TRAFFIC_PROJECT_DIR` và `TRAFFIC_PYTHON`.
 - Mỗi task có giới hạn 5 phút.
@@ -346,6 +351,19 @@ Chạy trên laptop thì máy tắt là mất dữ liệu (tab **Dữ liệu** c
 - `migrate.sh`: chuyển database từ laptop lên máy chủ, dừng thu thập trên laptop rồi bật trên máy chủ.
 - `backup-db.sh`: sao lưu hằng ngày, giữ 14 bản gần nhất.
 
+## Dự báo ùn tắc
+
+Cuối tab **Tổng quan** có bảng **Dự báo 3 giờ tới**: số phút chậm thêm trung bình của từng tuyến trong 3 giờ trọn kế tiếp (lúc 11:10 thì dự báo 12h, 13h, 14h), kèm mũi tên so với giờ hiện tại. Mô hình nằm trong `analytics/forecast.py`:
+
+```
+dự báo(giờ t+k) = mức thường gặp(tuyến, loại ngày, giờ t+k) + 0,75^k × độ lệch lúc này
+```
+
+- **Mức thường gặp**: trung bình các giờ cùng tuyến, cùng giờ trong ngày, cùng loại ngày (ngày thường / cuối tuần) đã thu. Ít mẫu thì được kéo về trung bình của giờ đó mọi loại ngày, rồi về trung bình cả tuyến. Giờ chưa từng có dữ liệu thì không dự báo (hiện "—").
+- **Độ lệch lúc này**: giờ hiện tại (trung bình các lần đo từ đầu giờ) đang chậm hơn hay nhanh hơn mức thường gặp bao nhiêu. Tắc bất thường thường kéo dài thêm một lúc rồi tan, nên độ lệch còn 75% sau mỗi giờ (hệ số chọn bằng cách thử 0,3–1,0 trên dữ liệu cũ).
+- **Độ chính xác**: mỗi ngày dashboard thử lại trên toàn bộ dữ liệu cũ (đứng ở từng giờ trong quá khứ, chỉ dùng dữ liệu tới giờ đó để dự báo rồi so với số đo thật) và ghi sai số dưới bảng. Với 16 ngày dữ liệu đầu tiên: sai số trung bình 0,65 / 0,76 / 0,79 phút cho 1 / 2 / 3 giờ tới, so với 0,93 / 1,57 / 1,98 phút nếu đoán "giữ nguyên như hiện tại".
+- Không dự báo khi chưa đủ 3 ngày dữ liệu hoặc lần đo mới nhất đã cũ quá 30 phút. Mô hình không biết trước tai nạn, mưa lớn, ngày lễ; dữ liệu càng nhiều ngày thì mức thường gặp càng chuẩn.
+
 ## Dữ liệu cho người phân tích
 
 Tab **Báo cáo** của dashboard: báo cáo **theo ngày** và **theo tuần** (chọn kỳ, đọc, tải về `.md`). Mỗi đêm lúc 0h20, DAG `hanoi_traffic_reports` tạo báo cáo cho hôm qua và tuần vừa qua, đồng thời tạo bù mọi ngày / tuần còn thiếu (máy tắt nhiều ngày cũng không sót). Báo cáo lưu ở bảng `reports`. Nội dung:
@@ -369,7 +387,7 @@ Truy vấn trực tiếp bằng SQL: dùng các view `v_*` (xem bảng dưới).
 |---|---|
 | `fact_flow` | Lịch sử tốc độ, tốc độ thông thoáng và thời gian di chuyển theo tuyến đường. |
 | `fact_cell_flow` | Giao thông toàn nội thành theo ô lục giác H3 (cạnh ~200 m), mỗi 10 phút: chiều dài đường có dữ liệu, đang đóng, đang kẹt (mét) và tỉ lệ tốc độ hiện tại / lúc đường vắng. Nguồn: TomTom Vector Flow Tiles, 49 tile mỗi lần (hạn mức tile riêng 50.000/ngày). |
-| `traffic_incidents` | Dữ liệu sự cố thô lấy từ TomTom. |
+| `traffic_incidents` | Dữ liệu sự cố thô lấy từ TomTom (chỉ giữ 7 ngày; bản đã chuẩn hóa nằm trong `fact_traffic`). |
 | `dim_time` | Chiều thời gian dùng để phân tích sự cố. |
 | `dim_location` | Chiều tuyến đường/vị trí dùng để phân tích sự cố. |
 | `fact_traffic` | Bảng sự kiện giao thông được tạo từ dữ liệu sự cố và các bảng chiều (có `lat`/`lon` điểm giữa sự cố). |
@@ -378,6 +396,23 @@ Truy vấn trực tiếp bằng SQL: dùng các view `v_*` (xem bảng dưới).
 | `v_road_hourly`, `v_cell_hourly`, `v_incident_hourly`, `v_coverage_daily` | View dễ đọc cho người phân tích (trung bình, tỉ lệ, độ phủ `completeness`). Mô tả từng cột: `DATASETS` trong `pipeline/marts.py`, hoặc tab **Dữ liệu** của dashboard. |
 | `reports` | Báo cáo ngày và tuần dạng Markdown (`pipeline report`), khóa `(kind, period_start)`. |
 | `etl_state` | Mốc `id` cuối cùng của `traffic_incidents` đã được `pipeline transform` nạp vào Star Schema. |
+
+## Dung lượng dữ liệu
+
+Mỗi lần thu thập (10 phút) ghi thêm khoảng 185 KB, phần lớn là lưới toàn nội thành (~1.100 ô) và sự cố (~240 dòng). Để database không phình mãi, DAG `hanoi_traffic_reports` dọn mỗi đêm (`pipeline/cleanup.py`):
+
+| Dữ liệu | Giữ trong MySQL | Sau đó |
+|---|---|---|
+| `fact_cell_flow` (lưới, mỗi 10 phút) | 60 ngày | Xuất ra `archive/fact_cell_flow/YYYY-MM/YYYY-MM-DD.parquet` (nén zstd, nhỏ hơn ~35 lần: một ngày ~0,5 MB) rồi xóa. Số theo giờ còn mãi trong `mart_cell_hourly`. |
+| `traffic_incidents` (sự cố thô) | 7 ngày | Xóa, vì `fact_traffic` đã có đủ (chỉ xóa dòng đã transform). |
+| `fact_flow`, `fact_traffic`, `mart_*`, `reports` | mãi mãi | |
+| Log Airflow | 14 ngày | Xóa. |
+| Binlog MySQL | 3 ngày (`--binlog-expire-logs-seconds` trong `docker-compose.yml`) | MySQL tự xóa. |
+
+- Job chỉ xóa những giờ mà bảng mart đã tổng hợp xong, và chỉ xóa một ngày lưới sau khi file Parquet của ngày đó đã ghi xong và đọc lại đủ số dòng. Chạy lại bao nhiêu lần cũng được.
+- **Đừng xóa các bảng `mart_*`**: chúng được làm mới tăng dần; tính lại từ đầu sẽ thiếu những ngày dữ liệu chi tiết đã dọn. Đọc lại dữ liệu lưu trữ: `pd.read_parquet("archive/fact_cell_flow/2026-12")`.
+- MySQL không trả lại dung lượng file sau khi xóa (dùng lại chỗ trống cho dữ liệu mới). Muốn thu nhỏ file ngay: `OPTIMIZE TABLE traffic_incidents, fact_cell_flow;`.
+- Ước tính sau khi dọn: MySQL gần như đứng yên ở khoảng 0,5–1 GB, thư mục `archive/` thêm khoảng 0,2 GB/năm nếu chạy 24/7.
 
 ## Khắc phục sự cố
 
@@ -393,7 +428,8 @@ Truy vấn trực tiếp bằng SQL: dùng các view `v_*` (xem bảng dưới).
 ## Hạn chế hiện tại
 
 - Airflow chạy chế độ `standalone` (SQLite, chạy tuần tự từng task): đủ cho môi trường phát triển, không phù hợp production.
-- Chưa có kiểm thử tự động.
+- Hệ thống chạy trên laptop: máy tắt hoặc ngủ thì không thu dữ liệu, khoảng đó để trống (API chỉ trả tình hình tại thời điểm gọi nên không lấy bù được). Độ phủ từng ngày xem ở tab **Dữ liệu**.
+- Dự báo mới dựa trên quy luật theo giờ / loại ngày và tình hình hiện tại, chưa dùng thời tiết hay lịch ngày lễ.
 - HERE trả về mọi đoạn đường trong bán kính 500 m; script lấy tất cả các đoạn khớp từ khóa trong `HERE_MATCH` (`roads.py`) và tính tốc độ trung bình theo chiều dài, nếu không đoạn nào khớp thì lấy đoạn gần nhất (Cầu Thanh Trì, Cầu Nhật Tân hiện thuộc trường hợp này). Thêm tuyến HERE mới cần kiểm tra trên bản đồ xem đoạn được chọn có đúng không.
 - Các sự cố thu thập trước ngày 29/11/2026 không có tên đường và `incident_id` (rỗng), do khi đó API TomTom chưa được yêu cầu trả về các trường này.
 

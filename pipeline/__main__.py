@@ -16,6 +16,7 @@ def main(argv=None):
         "marts": _marts,
         "report": lambda: _report(args.names),
         "quality": _quality,
+        "cleanup": _cleanup,
         "rename-road": lambda: _rename(args.names),
     }
     parser = argparse.ArgumentParser(prog="python -m pipeline", description="Pipeline giao thông Hà Nội")
@@ -72,6 +73,11 @@ def _report(names):
 def _quality():
     from pipeline.quality import run_quality_check
     run_quality_check()
+
+
+def _cleanup():
+    from pipeline.cleanup import run_cleanup
+    run_cleanup()
 
 
 def _rename(names):
