@@ -81,6 +81,10 @@ def load_period(conn, kind, start, paths):
                         (start, end)),
         lengths=geo.road_lengths(paths) if not paths.empty else pd.Series(dtype=float),
         paths=paths,
+        weather=_query(conn, """SELECT DATE(hour_start) AS day, HOUR(hour_start) AS hour, precipitation_mm,
+                                       temperature_c FROM weather_hourly
+                                WHERE hour_start >= %s AND hour_start < LEAST(%s, NOW())""",  # bỏ giờ còn là dự báo
+                       (start, end)),
     )
 
 
@@ -122,7 +126,8 @@ def title(report):
     if report.kind == stats.WEEK:
         iso = report.start.isocalendar()
         return f"Giao thông Hà Nội · tuần {iso.week}/{iso.year} ({report.start:%d/%m} – {report.end:%d/%m/%Y})"
-    return f"Giao thông Hà Nội · {day_name(report.start)}"
+    names = {name for _, name in report.holidays or []}
+    return f"Giao thông Hà Nội · {day_name(report.start)}" + (f" ({', '.join(sorted(names))})" if names else "")
 
 
 def trust_text(report):
@@ -144,8 +149,28 @@ def coverage_table(report):
     return "\n".join(lines)
 
 
-def summary_lines(report):
+def context_lines(report):
+    """Ngày lễ và thời tiết: giúp đọc đúng các con số (ngày lễ đường vắng, mưa có thể làm chậm hơn)."""
     out, versus = [], compare_label(report)
+    if report.holidays:
+        days = ", ".join(f"{name} ({d:%d/%m})" for d, name in report.holidays)
+        out.append(f"- Ngày lễ: **{days}**. Ngày lễ đường thường vắng hơn ngày đi làm, nên so với {versus} "
+                   "chỉ để tham khảo.")
+    if report.prev_holidays and not report.holidays:
+        days = ", ".join(f"{name} ({d:%d/%m})" for d, name in report.prev_holidays)
+        out.append(f"- {versus[0].upper() + versus[1:]} có ngày lễ ({days}), nên phần so sánh chỉ để tham khảo.")
+    w = report.weather
+    if w:
+        rain = "không mưa" if not w["wet_hours"] else (
+            f"mưa **{w['wet_hours']} giờ** (tổng {num(w['total_mm'])} mm"
+            + (f", {w['peak_wet_hours']} giờ cao điểm có mưa" if w["peak_wet_hours"] else "")
+            + (f", {w['heavy_hours']} giờ mưa to" if w["heavy_hours"] else "") + ")")
+        out.append(f"- Thời tiết: {rain}, nhiệt độ {w['t_min']:.0f}–{w['t_max']:.0f}°C (Open-Meteo).")
+    return out
+
+
+def summary_lines(report):
+    out, versus = context_lines(report), compare_label(report)
     if report.peak:
         change = ("" if report.peak_change is None else
                   f" ({change_text(report.peak_change)} so với {versus}, trên "
@@ -173,18 +198,21 @@ def summary_lines(report):
     return out or ["- Kỳ này không có dữ liệu đủ tin cậy để tổng hợp."]
 
 
-def hourly_table(hourly):
-    """Báo cáo ngày: mỗi giờ có dữ liệu một dòng, kèm thanh độ dài theo số phút chậm thêm."""
+def hourly_table(hourly, weather=None):
+    """Báo cáo ngày: mỗi giờ có dữ liệu một dòng, kèm thanh độ dài theo số phút chậm thêm (và mưa nếu có)."""
     if hourly["delay"].notna().sum() == 0:
         return "_Không có giờ nào đủ dữ liệu tốc độ._"
     top = hourly["delay"].max()
-    lines = ["| Giờ | Chậm thêm TB mỗi tuyến | Sự cố cùng lúc |", "|---|---|---:|"]
+    wet = weather["wet_by_hour"] if weather and weather["wet_hours"] else None
+    lines = ["| Giờ | Chậm thêm TB mỗi tuyến | Sự cố cùng lúc |" + (" Mưa |" if wet is not None else ""),
+             "|---|---|---:|" + ("---:|" if wet is not None else "")]
     for hour, r in hourly.iterrows():
         delay = "—" if r["delay"] != r["delay"] else f"{num(r['delay'])} phút"
         bar = "" if r["delay"] != r["delay"] or top <= 0 else "█" * max(1, round(r["delay"] / top * 12))
         label = f"**{hour_range(hour)}**" if hour in stats.PEAK_HOURS else hour_range(hour)
         incidents = "—" if r["incidents"] != r["incidents"] else num(r["incidents"], 0)
-        lines.append(f"| {label} | {delay} {bar} | {incidents} |")
+        rain = "" if wet is None else (f" {num(wet[hour])} mm |" if hour in wet.index else " |")
+        lines.append(f"| {label} | {delay} {bar} | {incidents} |{rain}")
     return "\n".join(lines) + ("\n\n_Thanh dài = chậm thêm nhiều (so với giờ tệ nhất trong ngày). "
                                "Giờ in đậm là giờ cao điểm. Giờ không có trong bảng: không có dữ liệu._")
 
@@ -226,7 +254,7 @@ def render(report, generated_at):
         "## Tóm tắt\n\n" + "\n".join(summary_lines(report)),
     ]
     if is_day:
-        sections.append("## Diễn biến trong ngày\n\n" + hourly_table(report.hourly))
+        sections.append("## Diễn biến trong ngày\n\n" + hourly_table(report.hourly, report.weather))
     sections += [
         ("## Độ phủ dữ liệu\n\n" if is_day else "## Độ phủ dữ liệu theo ngày\n\n") + coverage_table(report),
         "## Xếp hạng tuyến\n\n" + roads_table(report.roads, versus) +

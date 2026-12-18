@@ -54,6 +54,9 @@ with DAG(
     transform = run_job("transform_incidents", "transform")
     tomtom_incidents >> transform
 
+    # Thời tiết (Open-Meteo, không cần key): độc lập, lỗi cũng không ảnh hưởng dữ liệu giao thông
+    run_job("ingest_weather", "weather")
+
     # Kiểm tra cuối: chạy cả khi task trước lỗi (all_done), báo đỏ nếu có tuyến lâu không có dữ liệu.
     # Không thử lại: dữ liệu thiếu thì chạy lại ngay cũng không khác.
     quality = run_job("check_data_quality", "quality", trigger_rule=TriggerRule.ALL_DONE, retries=0)

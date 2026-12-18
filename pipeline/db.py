@@ -96,6 +96,19 @@ def ensure_schema(cur):
             PRIMARY KEY (record_time, source, h3_cell)
         )
     """)
+    # Thời tiết Hà Nội theo giờ từ Open-Meteo (pipeline/weather.py): giờ đã qua + dự báo, ghi đè theo giờ
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS weather_hourly (
+            hour_start DATETIME PRIMARY KEY,
+            temperature_c FLOAT NULL,
+            precipitation_mm FLOAT NULL,
+            weather_code SMALLINT NULL,
+            cloud_cover_pct TINYINT UNSIGNED NULL,
+            humidity_pct TINYINT UNSIGNED NULL,
+            wind_kmh FLOAT NULL,
+            updated_at DATETIME NOT NULL
+        )
+    """)
     # Thống kê theo ngày/tuần/tháng/năm trên dashboard lọc fact_flow theo khoảng thời gian
     if _table_exists(cur, "fact_flow"):
         _add_index_if_missing(cur, "fact_flow", "idx_flow_time", "record_time")

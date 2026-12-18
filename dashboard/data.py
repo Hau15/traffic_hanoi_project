@@ -9,7 +9,7 @@ import mysql.connector
 import pandas as pd
 import streamlit as st
 
-from analytics import geo
+from analytics import geo, holidays
 from analytics.metrics import MIN_SPEED
 from config import DB_CONFIG
 
@@ -144,6 +144,26 @@ def load_report(kind, period_start):
     return df["markdown"].iloc[0] if not df.empty else None
 
 
+# ---------- Thời tiết ----------
+
+@st.cache_data(ttl=600)
+def load_weather():
+    """Toàn bộ bảng weather_hourly (24 dòng/ngày, vài nghìn dòng): index = đầu giờ. Rỗng nếu chưa chạy job weather."""
+    try:
+        w = query("SELECT hour_start, temperature_c, precipitation_mm, weather_code FROM weather_hourly "
+                  "ORDER BY hour_start")
+    except (mysql.connector.Error, pd.errors.DatabaseError):  # bảng chưa có (chưa chạy job weather lần nào)
+        return pd.DataFrame(columns=["temperature_c", "precipitation_mm", "weather_code"])
+    w["hour_start"] = pd.to_datetime(w["hour_start"])
+    return w.set_index("hour_start").astype(float)
+
+
+def rain_series():
+    """Lượng mưa (mm) theo giờ cho mô hình dự báo; None nếu chưa có dữ liệu thời tiết."""
+    w = load_weather()
+    return None if w.empty else w["precipitation_mm"]
+
+
 # ---------- Lịch sử ----------
 
 @st.cache_data(ttl=300)
@@ -201,7 +221,7 @@ def _load_hourly(start, end, as_of):
     h[num] = h[num].astype(float)
     h["hour"] = h["hour"].astype(int)
     h["day"] = pd.to_datetime(h["day"])
-    h["weekend"] = h["day"].dt.day_of_week >= 5
+    h["day_off"] = holidays.is_day_off(h["day"])  # cuối tuần hoặc ngày lễ
     return h
 
 

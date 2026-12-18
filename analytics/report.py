@@ -15,7 +15,8 @@ import h3
 import numpy as np
 import pandas as pd
 
-from analytics import export, geo
+from analytics import export, geo, holidays
+from analytics import weather as wx
 from analytics.metrics import compare_periods, per_road_stats, summarize, with_km
 
 DAY, WEEK = "day", "week"
@@ -61,6 +62,7 @@ class ReportData:
     coverage: pd.DataFrame        # v_coverage_daily của kỳ: day, feed, completeness
     lengths: pd.Series            # độ dài đoạn đo (km) theo tuyến
     paths: pd.DataFrame           # hình dạng các tuyến: road_name, path
+    weather: pd.DataFrame = None  # weather_hourly của kỳ: day, hour, precipitation_mm, temperature_c
 
 
 @dataclass
@@ -79,6 +81,9 @@ class Report:
     roads: pd.DataFrame           # mỗi tuyến một dòng, tệ nhất trước
     hotspots: pd.DataFrame        # ô H3 kẹt nhiều nhất giờ cao điểm
     incidents: dict | None
+    holidays: list = None         # [(date, tên)] ngày lễ trong kỳ
+    prev_holidays: list = None    # như trên, kỳ so sánh
+    weather: dict | None = None   # weather_summary(): giờ mưa, tổng mm, nhiệt độ thấp/cao nhất
 
     @property
     def prev_start(self):
@@ -180,6 +185,18 @@ def hourly_profile(h, inc):
     return out.sort_index()
 
 
+def weather_summary(w):
+    """Mưa và nhiệt độ trong kỳ; None nếu chưa có dữ liệu thời tiết."""
+    if w is None or w.empty:
+        return None
+    wet = w[w["precipitation_mm"] >= wx.WET_MM]
+    return {"wet_hours": len(wet), "peak_wet_hours": int(wet["hour"].isin(PEAK_HOURS).sum()),
+            "heavy_hours": int((w["precipitation_mm"] >= wx.HEAVY_MM).sum()),
+            "total_mm": float(w["precipitation_mm"].sum()),
+            "wet_by_hour": wet.groupby("hour")["precipitation_mm"].sum(),
+            "t_min": float(w["temperature_c"].min()), "t_max": float(w["temperature_c"].max())}
+
+
 def build(data):
     end = data.start + timedelta(days=KIND_DAYS[data.kind] - 1)
     coverage = export.coverage_matrix(data.coverage, data.start, end)
@@ -204,6 +221,9 @@ def build(data):
         worst_hour=worst, hourly=hourly, roads=road_table(h, prev),
         hotspots=hotspots(data.cells, data.paths),
         incidents=incident_stats(inc, prev_inc),
+        holidays=holidays.holidays_between(data.start, end + timedelta(days=1)),
+        prev_holidays=holidays.holidays_between(data.start - COMPARE_BACK, end + timedelta(days=1) - COMPARE_BACK),
+        weather=weather_summary(data.weather),
     )
 
 

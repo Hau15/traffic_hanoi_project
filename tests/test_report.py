@@ -129,3 +129,22 @@ def test_hourly_profile_with_incidents_but_no_speed_hours():
                          inc=incidents("2026-12-08", [3, 4], 10)))
     assert r.hourly["delay"].isna().all() and r.hourly.index.tolist() == [3, 4] and r.worst_hour is None
     assert "Không có giờ nào đủ dữ liệu tốc độ" in report.render(r, pd.Timestamp("2026-12-09"))
+
+
+def test_daily_report_names_holiday_and_rain():
+    new_year = date(2027, 1, 1)  # Tết Dương lịch
+    d = data([hourly_row("A", "2027-01-01", 8, 20, 40)], [], coverage_days=1, kind=stats.DAY, start=new_year)
+    d.weather = pd.DataFrame({"day": pd.Timestamp("2027-01-01"), "hour": [7, 8, 9],
+                              "precipitation_mm": [0.0, 1.5, 5.0], "temperature_c": [14.0, 15.0, 17.0]})
+    r = stats.build(d)
+    md = report.render(r, pd.Timestamp("2027-01-02 00:20"))
+    assert md.startswith("# Giao thông Hà Nội · Thứ 6 01/01/2027 (Tết Dương lịch)")
+    assert "- Ngày lễ: **Tết Dương lịch (01/01)**" in md
+    assert "mưa **2 giờ** (tổng 6,5 mm, 1 giờ cao điểm có mưa, 1 giờ mưa to), nhiệt độ 14–17°C" in md
+    assert "| **08–09h** | 9,0 phút ████████████ | — | 1,5 mm |" in md
+
+
+def test_report_warns_when_comparison_day_was_holiday():
+    d = data([hourly_row("A", "2027-01-08", 8, 20, 40)], [], coverage_days=1, kind=stats.DAY,
+             start=date(2027, 1, 8))  # thứ 6 tuần trước là 1/1
+    assert "có ngày lễ (Tết Dương lịch (01/01))" in report.render(stats.build(d), pd.Timestamp("2027-01-09"))

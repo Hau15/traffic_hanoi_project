@@ -2,7 +2,7 @@
 
 Thứ tự trên trang: chọn ngày / tuần -> tóm tắt (độ phủ, so với cùng thứ tuần trước / tuần trước, 4 chỉ số)
 -> bản đồ nhiệt dòng thời gian (mở ra thấy đúng kỳ đang chọn, kéo trục ngang để xem các ngày / tuần trước)
--> bảng từng tuyến. Mỗi phần một hàm render_*; phần tính
+-> bảng từng tuyến -> mưa ảnh hưởng thế nào (toàn bộ dữ liệu). Mỗi phần một hàm render_*; phần tính
 toán nằm trong analytics/.
 """
 from dataclasses import dataclass
@@ -11,7 +11,9 @@ from datetime import date, datetime, timedelta
 import pandas as pd
 import streamlit as st
 
-from analytics import heatmap, metrics, periods
+from analytics import forecast as fc
+from analytics import heatmap, holidays, metrics, periods
+from analytics import weather as wx
 from analytics.incidents import concurrent_incidents
 from analytics.metrics import TRAVEL_HOURS
 from analytics.periods import Period
@@ -60,6 +62,7 @@ def render():
     render_summary(ctx)
     render_heatmap(period, lengths, list(roads["road_name"]))
     render_road_table(ctx)
+    render_rain(lo, lengths)
 
 
 def render_period_controls(lo, hi):
@@ -101,6 +104,9 @@ def render_summary(d):
     st.caption(f"Có dữ liệu {cur['hours']}/{len(slots)} giờ ({vn_num(coverage * 100, 0)}%), trong khung "
                f"**{hours_text(h['hour'])}** · {compare}"
                + (" · :orange[**ít dữ liệu, các con số chỉ mang tính tham khảo**]" if coverage < LOW_COVERAGE else ""))
+    context = period_context(p)
+    if context:
+        st.caption(context)
 
     worst = d.roads.iloc[0]
     by_hour = metrics.hourly_delay(h, p.min_days)
@@ -130,6 +136,23 @@ def render_summary(d):
     else:
         m4.metric("Sự cố cùng lúc trên các tuyến (TB)", "—",
                   help="Kỳ này không có dữ liệu sự cố (dữ liệu trước 29/11/2026 không có mã nên không tính)")
+
+
+def period_context(p):
+    """Một dòng: ngày lễ và mưa trong kỳ (hai thứ làm giao thông khác hẳn ngày thường)."""
+    parts = []
+    days = holidays.holidays_between(p.start, p.end)
+    if days:
+        parts.append("Ngày lễ: " + ", ".join(f"{name} ({d:%d/%m})" for d, name in days)
+                     + " (đường thường vắng hơn ngày đi làm)")
+    w = data.load_weather()
+    w = w[(w.index >= p.start) & (w.index < min(p.end, datetime.now()))]
+    if len(w):
+        wet = w[w["precipitation_mm"] >= wx.WET_MM]
+        rain = (f"mưa {len(wet)} giờ, tổng {vn_num(w['precipitation_mm'].sum())} mm" if len(wet)
+                else "không mưa")
+        parts.append(f"Thời tiết: {rain}, nhiệt độ {w['temperature_c'].min():.0f}–{w['temperature_c'].max():.0f}°C")
+    return " · ".join(parts)
 
 
 def render_heatmap(p, lengths, first):
@@ -195,3 +218,50 @@ def render_road_table(d):
     if p.start < HERE_FIXED_AT:
         st.caption("Lưu ý: số liệu các tuyến nguồn HERE trước 19:17 ngày 30/11/2026 đo trên đoạn đường chưa đúng "
                    "(xem README), nên so sánh các tuyến này qua các kỳ cần thận trọng.")
+
+
+def render_rain(lo, lengths):
+    """Mưa làm mỗi tuyến chậm thêm bao nhiêu: so giờ mưa với giờ khô, trên toàn bộ dữ liệu (không theo kỳ)."""
+    st.markdown("##### Khi trời mưa (toàn bộ dữ liệu)")
+    rain = data.rain_series()
+    if rain is None:
+        st.info("Chưa có dữ liệu thời tiết: chạy `python -m pipeline weather` (Airflow tự chạy mỗi 10 phút).")
+        return
+    end = datetime.combine(date.today() + timedelta(days=1), datetime.min.time())
+    s = fc.hourly_series(metrics.with_km(data.load_hourly(datetime.combine(lo, datetime.min.time()), end), lengths))
+    wet = wx.wet_flags(rain, s["ts"])
+    anomaly = s[["road_name"]].assign(anom=s["y"] - fc.expected(s, s)["expected"])
+    t = wx.rain_table(anomaly, wet)
+    days = wx.wet_days(s["ts"], wet)
+    if not wet.any():
+        st.caption("Chưa có giờ mưa nào trùng với lúc đang thu dữ liệu giao thông.")
+        return
+    def signed(x):  # "+0,4"; số rất gần 0 hiện "0,0" thay vì "-0,0"
+        return "—" if x != x else fmt_min(0.0 if abs(x) < 0.05 else x, True)
+
+    table = pd.DataFrame({
+        "road_name": t["road_name"],
+        "wet": t["wet_anom"].map(signed),
+        "dry": t["dry_anom"].map(signed),
+        "effect": t["effect"].map(signed),
+        "hours": [f"{w} / {w + d}" for w, d in zip(t["wet_hours"], t["dry_hours"])],
+    })
+    st.dataframe(
+        table, hide_index=True, width="stretch", height=35 * (len(table) + 1) + 3,
+        column_config={
+            "road_name": "Tuyến đường",
+            "wet": st.column_config.TextColumn(
+                "Lúc mưa (phút)", help="Chậm hơn mức thường gặp (cùng tuyến, cùng giờ, cùng loại ngày) trung bình "
+                                       "bao nhiêu phút trong các giờ mưa"),
+            "dry": st.column_config.TextColumn("Lúc khô (phút)", help="Như cột trước, trong các giờ không mưa"),
+            "effect": st.column_config.TextColumn(
+                "Ảnh hưởng của mưa (phút)",
+                help=f"Lúc mưa trừ lúc khô, đã thu nhỏ về 0 khi ít giờ mưa (coi như có thêm {wx.RAIN_SHRINK:.0f} "
+                     "giờ mưa không chậm thêm): ít mẫu thì tin ít"),
+            "hours": st.column_config.TextColumn("Giờ mưa / giờ có dữ liệu"),
+        })
+    used = ("đã được tính vào dự báo 3 giờ tới (tab Tổng quan)" if days >= wx.MIN_WET_DAYS else
+            f"chưa tính vào dự báo vì mới có {days}/{wx.MIN_WET_DAYS} ngày mưa trùng với dữ liệu giao thông")
+    st.caption(f"Giờ mưa = lượng mưa từ {vn_num(wx.WET_MM)} mm/giờ trở lên (Open-Meteo, điểm giữa nội thành). "
+               f"Số dương = chậm hơn bình thường. Ảnh hưởng của mưa {used}. Dữ liệu còn ít giờ mưa nên chỉ để tham "
+               "khảo: mưa vào giờ cao điểm và mưa đêm khác nhau nhiều.")

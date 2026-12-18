@@ -21,7 +21,7 @@ def make_hourly(rows):
         h["day"] = pd.to_datetime(h["day"])
     else:
         h = pd.DataFrame(rows)
-    h["weekend"] = h["day"].dt.day_of_week >= 5
+    h["day_off"] = h["day"].dt.day_of_week >= 5
     return h
 
 

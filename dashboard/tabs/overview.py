@@ -1,7 +1,9 @@
 """Tab Tổng quan: tình hình hiện tại của các tuyến, so với cùng giờ hôm qua."""
+import pandas as pd
 import streamlit as st
 
-from analytics import grid
+from analytics import grid, holidays
+from analytics import weather as wx
 from analytics.incidents import INCIDENT_NEAR_M, SERIOUS, incidents_per_road
 from analytics.metrics import SLOW_MIN, with_minutes
 from dashboard import charts, data
@@ -27,6 +29,7 @@ def render(current):
 
     st.caption(f"Phạm vi: {len(df)} tuyến đường chính được theo dõi. Số phút = thời gian đi hết đoạn đường mà API đo "
                "(độ dài ở cột Dài), so với lúc đường vắng.")
+    render_weather_now(df["record_time"].max())
     render_yesterday(timed, df["record_time"].max(), lengths)
     render_metrics(df, timed, inc, serious_road)
     render_city_summary(grid.city_summary(data.load_latest_cells()))
@@ -34,6 +37,25 @@ def render(current):
     render_table(df)
     st.caption(LENGTH_NOTE)
     forecast.render(list(df["road_name"]))
+
+
+def render_weather_now(latest):
+    """Thời tiết giờ hiện tại + ngày lễ (nếu có): hai thứ làm giao thông khác hẳn ngày thường."""
+    parts = []
+    w = data.load_weather()
+    hour = latest.floor("h")
+    if hour in w.index:
+        r = w.loc[hour]
+        parts.append(f"Thời tiết Hà Nội lúc {hour:%H}h: {wx.describe(r['weather_code'], r['precipitation_mm'])}, "
+                     f"{r['temperature_c']:.0f}°C")
+        nxt = w.loc[hour + pd.Timedelta(hours=1): hour + pd.Timedelta(hours=3), "precipitation_mm"]
+        if (nxt >= wx.WET_MM).any() and r["precipitation_mm"] < wx.WET_MM:
+            parts.append(f"dự báo có mưa lúc {nxt[nxt >= wx.WET_MM].index[0]:%H}h")
+    name = holidays.holiday_name(latest)
+    if name:
+        parts.append(f"hôm nay nghỉ lễ ({name}), đường thường vắng hơn ngày đi làm")
+    if parts:
+        st.caption(" · ".join(parts) + ".")
 
 
 def render_yesterday(timed, latest, lengths):

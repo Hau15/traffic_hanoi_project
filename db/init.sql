@@ -91,3 +91,15 @@ CREATE TABLE IF NOT EXISTS `etl_state` (
   `updated_at` datetime NOT NULL,
   PRIMARY KEY (`name`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `weather_hourly` (
+  `hour_start` datetime NOT NULL,
+  `temperature_c` float DEFAULT NULL,
+  `precipitation_mm` float DEFAULT NULL,
+  `weather_code` smallint DEFAULT NULL,
+  `cloud_cover_pct` tinyint unsigned DEFAULT NULL,
+  `humidity_pct` tinyint unsigned DEFAULT NULL,
+  `wind_kmh` float DEFAULT NULL,
+  `updated_at` datetime NOT NULL,
+  PRIMARY KEY (`hour_start`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

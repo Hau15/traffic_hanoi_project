@@ -22,7 +22,7 @@ def test_with_minutes_delay_is_extra_time(lengths):
 def test_empty_period_does_not_crash(lengths):
     """Lỗi cũ: bảng gộp rỗng làm with_km báo TypeError."""
     h = make_hourly([hourly_row("A", "2026-11-30", 18, 30, 60)])
-    empty = metrics.with_km(h[h["weekend"]], lengths)  # thứ 2: lọc cuối tuần ra bảng rỗng
+    empty = metrics.with_km(h[h["day_off"]], lengths)  # thứ 2: lọc cuối tuần ra bảng rỗng
     assert empty.empty and metrics.summarize(empty) is None
     assert metrics.summarize(metrics.with_km(make_hourly([]), lengths)) is None
 
